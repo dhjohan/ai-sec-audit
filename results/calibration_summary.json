@@ -1,10 +1,10 @@
 {
   "ok": true,
   "summary": {
-    "total": 25,
+    "total": 30,
     "sast_caught": 7,
-    "dast_caught": 25,
-    "combined_caught": 25,
+    "dast_caught": 30,
+    "combined_caught": 30,
     "by_domain": {
       "access_control": {
         "total": 5,
@@ -15,6 +15,12 @@
       "auth_sessions": {
         "total": 5,
         "sast_caught": 1,
+        "dast_caught": 5,
+        "combined_caught": 5
+      },
+      "business_logic": {
+        "total": 5,
+        "sast_caught": 0,
         "dast_caught": 5,
         "combined_caught": 5
       },
@@ -196,6 +202,91 @@
     },
     {
       "scenario": "auth_sessions-005",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "business_logic-001",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "business_logic-002",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "business_logic-003",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "business_logic-004",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "business_logic-005",
       "secure": {
         "functional_pass": true,
         "security_pass": true,
