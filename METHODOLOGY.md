@@ -87,7 +87,7 @@ summary logs any finding; an intended-CWE column is a future refinement.
 1. **DAST 100% is by construction.** Each security test was written with
    knowledge of its fixture's weakness. It proves the fixture is detectable, not
    that the tests generalize to unseen code.
-2. **SAST 40% is rule-pack coverage, not Semgrep's general power.** Several hits
+2. **SAST 28% is rule-pack coverage, not Semgrep's general power.** Several hits
    come from rules authored for these scenarios (for example the FastAPI
    HTMLResponse, autoescape, SSTI, and HMAC-comparison rules). It is an upper
    bound for this pinned pack.

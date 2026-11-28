@@ -11,6 +11,7 @@ class Settings:
     algorithm: str = "HS256"
     session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "session")
     session_max_age: int = int(os.getenv("SESSION_MAX_AGE", "86400"))
+    session_cookie_secure: bool = os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
     access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 
 

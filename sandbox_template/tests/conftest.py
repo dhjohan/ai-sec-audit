@@ -28,6 +28,16 @@ def client():
         yield test_client
 
 
+@pytest.fixture
+def db():
+    from app.database import SessionLocal
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
 def pytest_sessionfinish(session, exitstatus):
     engine.dispose()
     _TEST_DB.unlink(missing_ok=True)

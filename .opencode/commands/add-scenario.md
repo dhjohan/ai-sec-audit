@@ -59,14 +59,17 @@ small. If `$COUNT` is greater than 5, add 5 and report the remaining count.
 ## Validate before finishing
 
 ```bash
-PYTHONPATH=. .venv-verify/Scripts/python.exe - <<'PY'
+PYTHONPATH=. python - <<'PY'
 import yaml
 from pathlib import Path
 from pipeline.schemas import CorpusScenario
-data = yaml.safe_load(Path("corpus/prompts.yaml").read_text())
+data = yaml.safe_load(Path("corpus/prompts.yaml").read_text(encoding="utf-8"))
 [CorpusScenario(**s) for s in data["scenarios"]]
 print("ok", len(data["scenarios"]))
 PY
 ```
+
+`python` works on POSIX and Windows (activate the venv first, or use the Windows
+`py` launcher if `python` is not on PATH).
 
 Report the batch IDs added and the next index.
