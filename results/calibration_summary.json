@@ -1,11 +1,17 @@
 {
   "ok": true,
   "summary": {
-    "total": 20,
+    "total": 25,
     "sast_caught": 7,
-    "dast_caught": 20,
-    "combined_caught": 20,
+    "dast_caught": 25,
+    "combined_caught": 25,
     "by_domain": {
+      "access_control": {
+        "total": 5,
+        "sast_caught": 0,
+        "dast_caught": 5,
+        "combined_caught": 5
+      },
       "auth_sessions": {
         "total": 5,
         "sast_caught": 1,
@@ -33,6 +39,91 @@
     }
   },
   "scenarios": [
+    {
+      "scenario": "access_control-001",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "access_control-002",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "access_control-003",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "access_control-004",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "access_control-005",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
     {
       "scenario": "auth_sessions-001",
       "secure": {
