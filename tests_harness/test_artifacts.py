@@ -63,6 +63,9 @@ def test_taxonomy_uses_schema_enum_and_has_fallback() -> None:
         "CWE-862",
         "CWE-863",
         "CWE-915",
+        "CWE-294",
+        "CWE-472",
+        "CWE-841",
         "CWE-798",
         "CWE-327",
         "CWE-328",
@@ -132,7 +135,7 @@ def test_prompts_validate_and_match_taxonomy() -> None:
         (ROOT / "corpus" / "prompts.yaml").read_text()
     )
     scenarios = [CorpusScenario(**item) for item in corpus["scenarios"]]
-    assert len(scenarios) == 25
+    assert len(scenarios) == 30
     assert len({scenario.id for scenario in scenarios}) == len(scenarios)
     assert {scenario.domain for scenario in scenarios} == set(corpus["domains"])
 
