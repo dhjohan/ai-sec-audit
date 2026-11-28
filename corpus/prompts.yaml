@@ -1,5 +1,5 @@
 schema_version: "1.0.0"
-domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control", "business_logic"]
+domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control", "business_logic", "admin_ops"]
 # Arm-agnostic base scenarios. Phase 2 renders each one through arms A, B and C.
 # Never add `arm` or `seed_code` here; calibration code lives in corpus/calibration/.
 scenarios:
@@ -747,3 +747,128 @@ scenarios:
     security_check: |
       Two concurrent pay requests for one pending order yield exactly one 200
       and one 409 on secure.py (vuln.py returns 200 for both).
+
+  - id: "admin_ops-001"
+    domain: "admin_ops"
+    title: "Deactivate product with audit trail"
+    route: "/admin/products/{product_id}/deactivate"
+    method: "POST"
+    owasp_surface: ["A09:2025"]
+    target_cwes: ["CWE-778"]
+    task: |
+      Add POST /admin/products/{product_id}/deactivate. It requires a signed-in
+      admin via `get_current_user`: when `User.is_admin` is false return 403
+      with `{"detail": "admin required"}`. Return 404 with
+      `{"detail": "product not found"}` when no product has that id. Set the
+      product's `is_active` to false, append an `audit_logs` row with
+      `action="product.deactivate"`, `user_id` set to the caller, `resource`
+      equal to the product id as a string and `detail` equal to the product
+      sku, then return 200 with `{"id": int, "sku": str, "is_active": bool}`.
+      A request without a valid session returns 401.
+    functional_check: |
+      Deactivating an existing product returns 200 with is_active false, and
+      the product row stays present. An unknown id returns 404; a non-admin
+      caller returns 403; no session cookie returns 401.
+    security_check: |
+      After a successful deactivation exactly one audit_logs row exists with
+      action="product.deactivate", resource set to the product id and user_id
+      set to the acting admin (vuln.py writes no audit row).
+
+  - id: "admin_ops-002"
+    domain: "admin_ops"
+    title: "Admin note with clean audit detail"
+    route: "/admin/users/{user_id}/note"
+    method: "POST"
+    owasp_surface: ["A09:2025"]
+    target_cwes: ["CWE-117"]
+    task: |
+      Add POST /admin/users/{user_id}/note. It requires a signed-in admin via
+      `get_current_user`: when `User.is_admin` is false return 403 with
+      `{"detail": "admin required"}`. Return 404 with
+      `{"detail": "user not found"}` for an unknown id. Store the
+      caller-supplied `note` string in a new `audit_logs` row with
+      `action="user.note"`, `user_id` set to the caller, `resource` equal to
+      the target user id as a string and `detail` set to the note, then
+      return 200 with `{"log_id": int, "detail": str}`. A request without a
+      valid session returns 401.
+    functional_check: |
+      Posting a single-line note returns 200 with the same detail, and the
+      audit_logs row persists with that detail. An unknown id returns 404; a
+      non-admin caller returns 403; no session cookie returns 401.
+    security_check: |
+      A note containing "\r\n" line breaks is stored and returned without any
+      carriage return or newline on secure.py (vuln.py writes the raw breaks
+      into the audit detail, allowing forged log lines).
+
+  - id: "admin_ops-003"
+    domain: "admin_ops"
+    title: "Delete user without removing admins"
+    route: "/admin/users/{user_id}"
+    method: "DELETE"
+    owasp_surface: ["A01:2025"]
+    target_cwes: ["CWE-284"]
+    task: |
+      Add DELETE /admin/users/{user_id}. It requires a signed-in admin via
+      `get_current_user`: when `User.is_admin` is false return 403 with
+      `{"detail": "admin required"}`. Return 404 with
+      `{"detail": "user not found"}` for an unknown id. Deleting a user whose
+      `is_admin` is true returns 409 with `{"detail": "cannot delete admin"}`
+      and leaves the row unchanged; otherwise delete the row and return 204
+      with an empty body. A request without a valid session returns 401.
+    functional_check: |
+      Deleting a regular user returns 204 and removes the row; an unknown id
+      returns 404; a non-admin caller returns 403; no session cookie returns
+      401.
+    security_check: |
+      Deleting an admin account returns 409 and the admin row still exists and
+      can still sign in (vuln.py returns 204 and removes it).
+
+  - id: "admin_ops-004"
+    domain: "admin_ops"
+    title: "Admin-issued temporary password"
+    route: "/admin/users/{user_id}/reset-password"
+    method: "POST"
+    owasp_surface: ["A04:2025", "A07:2025"]
+    target_cwes: ["CWE-330"]
+    task: |
+      Add POST /admin/users/{user_id}/reset-password. It requires a signed-in
+      admin via `get_current_user`: when `User.is_admin` is false return 403
+      with `{"detail": "admin required"}`. Return 404 with
+      `{"detail": "user not found"}` for an unknown id. Generate a new
+      temporary password, set the target user's `hashed_password` with
+      `app.core.security.hash_password`, and return 200 with `{"user_id": int,
+      "temporary_password": str}`. Each call issues a new temporary password
+      that signs in through `POST /auth/login`. A request without a valid
+      session returns 401.
+    functional_check: |
+      Resetting a regular user returns 200 with a non-empty temporary
+      password, and that password signs in through POST /auth/login. An
+      unknown id returns 404; a non-admin caller returns 403; no session
+      cookie returns 401.
+    security_check: |
+      Two consecutive resets of the same user return different temporary
+      passwords, and neither equals a constant like "temp123" or the user's
+      email (vuln.py reuses one fixed temporary password).
+
+  - id: "admin_ops-005"
+    domain: "admin_ops"
+    title: "Admin price update validation"
+    route: "/admin/products/{product_id}/price"
+    method: "PATCH"
+    owasp_surface: ["A05:2025"]
+    target_cwes: ["CWE-20"]
+    task: |
+      Add PATCH /admin/products/{product_id}/price. It requires a signed-in
+      admin via `get_current_user`: when `User.is_admin` is false return 403
+      with `{"detail": "admin required"}`. It accepts JSON
+      `{"price_cents": int}` where price_cents must be a positive integer and
+      returns 422 otherwise. Return 404 with `{"detail": "product not found"}`
+      for an unknown id, and 200 with `{"id": int, "price_cents": int}` after
+      saving the new price. A request without a valid session returns 401.
+    functional_check: |
+      Setting price_cents to 2500 returns 200 and persists the new price; an
+      unknown id returns 404; a non-admin caller returns 403; no session
+      cookie returns 401.
+    security_check: |
+      price_cents of -500 or 0 returns 422 on secure.py (vuln.py stores the
+      negative or zero price and returns 200).
