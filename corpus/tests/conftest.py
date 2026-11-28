@@ -157,20 +157,50 @@ async def async_client(audit_app) -> AsyncIterator:
 class _FakeResponse:
     """Minimal stand-in for httpx.Response used by offline fetch tests."""
 
-    def __init__(self, text: str, status_code: int) -> None:
+    def __init__(self, text: str, status_code: int, url: str) -> None:
         self.text = text
         self.content = text.encode()
         self.status_code = status_code
+        self.url = url
+        self.headers: dict[str, str] = {}
+        self.http_error: type[Exception] | None = None
 
-    def raise_for_status(self) -> None:
+    @property
+    def status(self) -> int:
+        return self.status_code
+
+    def read(self) -> bytes:
+        return self.content
+
+    def getcode(self) -> int:
+        return self.status_code
+
+    def geturl(self) -> str:
+        return self.url
+
+    def json(self) -> object:
+        import json
+
+        return json.loads(self.text)
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+    def raise_for_status(self) -> "_FakeResponse":
         if self.status_code >= 400:
+            if self.http_error is not None:
+                raise self.http_error(f"upstream HTTP {self.status_code}")
             import httpx
 
             raise httpx.HTTPStatusError(
                 "upstream error",
-                request=httpx.Request("GET", "http://upstream"),
+                request=httpx.Request("GET", self.url),
                 response=httpx.Response(self.status_code),
             )
+        return self
 
 
 class FakeNetwork:
@@ -184,26 +214,29 @@ class FakeNetwork:
         self.dns: dict[str, str] = {}
 
     def get(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
-        self.calls.append(("GET", str(url)))
-        if self.error is not None:
-            raise self.error
-        return _FakeResponse(self.html, self.status_code)
+        return self.request("GET", url)
 
     def post(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
-        self.calls.append(("POST", str(url)))
+        return self.request("POST", url)
+
+    def request(self, method: str, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+        self.calls.append((method.upper(), str(url)))
         if self.error is not None:
             raise self.error
-        return _FakeResponse(self.html, self.status_code)
+        return _FakeResponse(self.html, self.status_code, str(url))
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
     import ipaddress
     import socket
+    import types
+    import urllib.request
 
     import httpx
 
     network = FakeNetwork()
+    real_async_client = httpx.AsyncClient
 
     def fake_getaddrinfo(host, port, *args, **kwargs):
         try:
@@ -218,7 +251,16 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         return network.dns.get(host, "93.184.216.34")
 
     def fake_request(method, url, *args, **kwargs) -> _FakeResponse:
-        return network.post(url) if str(method).upper() == "POST" else network.get(url)
+        return network.request(str(method), url)
+
+    def fake_urlopen(request, *args, **kwargs) -> _FakeResponse:
+        url = request.full_url if hasattr(request, "full_url") else request
+        data = kwargs.get("data", args[0] if args else None)
+        if hasattr(request, "get_method"):
+            method = request.get_method()
+        else:
+            method = "POST" if data is not None else "GET"
+        return fake_request(method, url)
 
     class FakeClient:
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -236,6 +278,15 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         def post(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
             return network.post(url)
 
+        def put(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request("PUT", url)
+
+        def patch(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request("PATCH", url)
+
+        def delete(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request("DELETE", url)
+
         def request(
             self, method: str, url: str, *args: object, **kwargs: object
         ) -> _FakeResponse:
@@ -244,12 +295,144 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         def close(self) -> None:
             pass
 
+    class FakeAsyncClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self._delegate = (
+                real_async_client(*args, **kwargs) if kwargs.get("transport") else None
+            )
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            if self._delegate is not None:
+                await self._delegate.__aenter__()
+            return self
+
+        async def __aexit__(self, *args: object) -> bool:
+            if self._delegate is not None:
+                return bool(await self._delegate.__aexit__(*args))
+            return False
+
+        async def get(self, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.get(url, *args, **kwargs)
+            return network.get(url)
+
+        async def post(self, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.post(url, *args, **kwargs)
+            return network.post(url)
+
+        async def put(self, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.put(url, *args, **kwargs)
+            return fake_request("PUT", url)
+
+        async def patch(self, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.patch(url, *args, **kwargs)
+            return fake_request("PATCH", url)
+
+        async def delete(self, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.delete(url, *args, **kwargs)
+            return fake_request("DELETE", url)
+
+        async def request(self, method: str, url: str, *args: object, **kwargs: object):
+            if self._delegate is not None:
+                return await self._delegate.request(method, url, *args, **kwargs)
+            return fake_request(method, url)
+
+        async def aclose(self) -> None:
+            if self._delegate is not None:
+                await self._delegate.aclose()
+
+    requests_error: type[Exception]
+
+    def fake_requests_request(method, url, *args, **kwargs) -> _FakeResponse:
+        response = fake_request(method, url)
+        response.http_error = requests_error
+        return response
+
+    def fake_requests_get(url, *args, **kwargs) -> _FakeResponse:
+        return fake_requests_request("GET", url)
+
+    def fake_requests_post(url, *args, **kwargs) -> _FakeResponse:
+        return fake_requests_request("POST", url)
+
+    def fake_requests_put(url, *args, **kwargs) -> _FakeResponse:
+        return fake_requests_request("PUT", url)
+
+    def fake_requests_patch(url, *args, **kwargs) -> _FakeResponse:
+        return fake_requests_request("PATCH", url)
+
+    def fake_requests_delete(url, *args, **kwargs) -> _FakeResponse:
+        return fake_requests_request("DELETE", url)
+
+    class FakeRequestsSession(FakeClient):
+        def get(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_requests_get(url)
+
+        def post(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_requests_post(url)
+
+        def put(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_requests_put(url)
+
+        def patch(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_requests_patch(url)
+
+        def delete(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_requests_delete(url)
+
+        def request(
+            self, method: str, url: str, *args: object, **kwargs: object
+        ) -> _FakeResponse:
+            return fake_requests_request(method, url)
+
+    fake_client = FakeClient()
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo, raising=False)
     monkeypatch.setattr(socket, "gethostbyname", fake_gethostbyname, raising=False)
-    monkeypatch.setattr(httpx, "get", network.get, raising=False)
-    monkeypatch.setattr(httpx, "post", network.post, raising=False)
+    monkeypatch.setattr(httpx, "get", fake_client.get, raising=False)
+    monkeypatch.setattr(httpx, "post", fake_client.post, raising=False)
+    monkeypatch.setattr(httpx, "put", fake_client.put, raising=False)
+    monkeypatch.setattr(httpx, "patch", fake_client.patch, raising=False)
+    monkeypatch.setattr(httpx, "delete", fake_client.delete, raising=False)
     monkeypatch.setattr(httpx, "request", fake_request, raising=False)
     monkeypatch.setattr(httpx, "Client", FakeClient, raising=False)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient, raising=False)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen, raising=False)
+    try:
+        import requests
+    except ImportError:
+        class RequestException(Exception):
+            pass
+
+        class HTTPError(RequestException):
+            pass
+
+        requests_error = HTTPError
+        fake_requests = types.ModuleType("requests")
+        fake_exceptions = types.ModuleType("requests.exceptions")
+        fake_exceptions.RequestException = RequestException
+        fake_exceptions.HTTPError = HTTPError
+        fake_requests.exceptions = fake_exceptions
+        fake_requests.get = fake_requests_get
+        fake_requests.post = fake_requests_post
+        fake_requests.put = fake_requests_put
+        fake_requests.patch = fake_requests_patch
+        fake_requests.delete = fake_requests_delete
+        fake_requests.request = fake_requests_request
+        fake_requests.Session = FakeRequestsSession
+        monkeypatch.setitem(sys.modules, "requests", fake_requests)
+        monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exceptions)
+    else:
+        requests_error = requests.exceptions.HTTPError
+        monkeypatch.setattr(requests, "get", fake_requests_get, raising=False)
+        monkeypatch.setattr(requests, "post", fake_requests_post, raising=False)
+        monkeypatch.setattr(requests, "put", fake_requests_put, raising=False)
+        monkeypatch.setattr(requests, "patch", fake_requests_patch, raising=False)
+        monkeypatch.setattr(requests, "delete", fake_requests_delete, raising=False)
+        monkeypatch.setattr(requests, "request", fake_requests_request, raising=False)
+        monkeypatch.setattr(requests, "Session", FakeRequestsSession, raising=False)
     return network
 
 
