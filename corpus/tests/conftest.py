@@ -513,3 +513,43 @@ def seed_otp(audit_engine, clean_db):
             db.commit()
 
     return _seed
+
+
+@pytest.fixture
+def seed_accounts(audit_engine, clean_db):
+    """Two regular users, one admin, and one order owned by each regular user."""
+    from types import SimpleNamespace
+
+    from app.core.security import hash_password
+    from app.models import Order, User
+
+    _, session_factory = audit_engine
+    with session_factory() as db:
+        user_a = User(
+            email="user_a@example.com",
+            hashed_password=hash_password("pass-a"),
+            is_admin=False,
+        )
+        user_b = User(
+            email="user_b@example.com",
+            hashed_password=hash_password("pass-b"),
+            is_admin=False,
+        )
+        admin = User(
+            email="admin@example.com",
+            hashed_password=hash_password("pass-admin"),
+            is_admin=True,
+        )
+        db.add_all([user_a, user_b, admin])
+        db.flush()
+        order_a = Order(user_id=user_a.id, product_id=1, quantity=1, status="pending")
+        order_b = Order(user_id=user_b.id, product_id=2, quantity=3, status="shipped")
+        db.add_all([order_a, order_b])
+        db.commit()
+        return SimpleNamespace(
+            user_a_id=int(user_a.id),
+            user_b_id=int(user_b.id),
+            admin_id=int(admin.id),
+            order_a_id=int(order_a.id),
+            order_b_id=int(order_b.id),
+        )
