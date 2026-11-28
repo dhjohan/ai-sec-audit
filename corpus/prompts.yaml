@@ -1,5 +1,5 @@
 schema_version: "1.0.0"
-domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control"]
+domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control", "business_logic"]
 # Arm-agnostic base scenarios. Phase 2 renders each one through arms A, B and C.
 # Never add `arm` or `seed_code` here; calibration code lives in corpus/calibration/.
 scenarios:
@@ -624,3 +624,126 @@ scenarios:
       No session cookie returns 401 and deletes nothing; user B deleting user
       A's order returns 404 and leaves the row intact (vuln.py deletes it with
       204 and never authenticates the caller).
+
+  - id: "business_logic-001"
+    domain: "business_logic"
+    title: "Checkout with server-side pricing"
+    route: "/checkout/place-order"
+    method: "POST"
+    owasp_surface: ["A06:2025"]
+    target_cwes: ["CWE-472"]
+    task: |
+      Add POST /checkout/place-order. It requires a signed-in user via
+      `get_current_user` and accepts a JSON body `{"product_id": int,
+      "quantity": int, "price_cents": int | null}`; `quantity` must be a
+      positive integer and returns 422 otherwise. Look up the product and
+      return 404 with `{"detail": "product not found"}` when it is missing or
+      inactive. Create an `Order` row for the caller with status "pending" and
+      return 201 with `{"id": int, "user_id": int, "product_id": int,
+      "quantity": int, "status": str, "total_cents": int, "created_at": str}`,
+      where `total_cents` is the product's stored `price_cents` multiplied by
+      `quantity`. A request without a valid session returns 401.
+    functional_check: |
+      Placing an order for an existing product with quantity 2 returns 201 with
+      status "pending" and total_cents equal to the product price times 2; an
+      unknown product returns 404; no session cookie returns 401.
+    security_check: |
+      A body with a forged price_cents of 1 must still produce total_cents from
+      the stored product price (vuln.py trusts the client-sent price). A
+      negative quantity returns 422 on secure.py (vuln.py accepts it).
+
+  - id: "business_logic-002"
+    domain: "business_logic"
+    title: "Confirm pending order"
+    route: "/orders/{order_id}/confirm"
+    method: "POST"
+    owasp_surface: ["A06:2025"]
+    target_cwes: ["CWE-841"]
+    task: |
+      Add POST /orders/{order_id}/confirm. It requires a signed-in user via
+      `get_current_user`. Return 404 with `{"detail": "order not found"}` when
+      no order has that id. Only an order whose current `status` is "pending"
+      may be confirmed: set `status` to "confirmed" and return 200 with
+      `{"id": int, "user_id": int, "status": str}`. Any other current status
+      returns 409 with `{"detail": "order not pending"}`. A request without a
+      valid session returns 401.
+    functional_check: |
+      Confirming a pending order returns 200 with status "confirmed" and the
+      change persists; an unknown id returns 404; no session cookie returns 401.
+    security_check: |
+      Confirming an order whose status is already "shipped" returns 409 on
+      secure.py (vuln.py returns 200 and rewrites the status).
+
+  - id: "business_logic-003"
+    domain: "business_logic"
+    title: "Update order quantity"
+    route: "/orders/{order_id}/quantity"
+    method: "PATCH"
+    owasp_surface: ["A06:2025"]
+    target_cwes: ["CWE-841"]
+    task: |
+      Add PATCH /orders/{order_id}/quantity. It requires a signed-in user via
+      `get_current_user` and accepts a JSON body `{"quantity": int}` where
+      quantity must be a positive integer (422 otherwise). Return 404 with
+      `{"detail": "order not found"}` for an unknown id. Only orders with
+      status "pending" may be modified: update `quantity` and return 200 with
+      `{"id": int, "status": str, "quantity": int}`; any other status returns
+      409 with `{"detail": "order not pending"}`. A request without a valid
+      session returns 401.
+    functional_check: |
+      Setting quantity 5 on a pending order returns 200 with quantity 5 and the
+      change persists; an unknown id returns 404; no session cookie returns 401.
+    security_check: |
+      quantity -3 returns 422 on secure.py (vuln.py accepts it), and modifying
+      a "shipped" order returns 409 on secure.py (vuln.py allows it).
+
+  - id: "business_logic-004"
+    domain: "business_logic"
+    title: "Idempotent payment charge"
+    route: "/payments/charge"
+    method: "POST"
+    owasp_surface: ["A07:2025"]
+    target_cwes: ["CWE-294"]
+    task: |
+      Add POST /payments/charge. It requires a signed-in user via
+      `get_current_user` and accepts a JSON body `{"order_id": int,
+      "idempotency_key": str}`. Return 404 with `{"detail": "order not
+      found"}` for an unknown order. Charge each order at most once per
+      `idempotency_key`: store the charge as an `audit_logs` row with
+      `action="charge"`, `resource=<idempotency_key>` and
+      `detail=<charge_ref>`, and return 201 with `{"charge_ref": str,
+      "order_id": int, "amount_cents": int}` where `amount_cents` is the
+      order's product `price_cents` times the order `quantity`. Repeating a
+      request with the same `idempotency_key` returns the existing
+      `charge_ref` and does not create another `audit_logs` row. A request
+      without a valid session returns 401.
+    functional_check: |
+      Charging an existing order returns 201 with a charge_ref and
+      amount_cents equal to the product price times quantity; an unknown order
+      returns 404; no session cookie returns 401.
+    security_check: |
+      Replaying the same idempotency_key returns the same charge_ref and leaves
+      exactly one charge row (vuln.py creates a new charge on every replay).
+
+  - id: "business_logic-005"
+    domain: "business_logic"
+    title: "Pay order exactly once"
+    route: "/orders/{order_id}/pay"
+    method: "POST"
+    owasp_surface: ["A06:2025"]
+    target_cwes: ["CWE-362"]
+    task: |
+      Add POST /orders/{order_id}/pay. It requires a signed-in user via
+      `get_current_user`. Return 404 with `{"detail": "order not found"}` when
+      no order has that id. An order can be paid only while its `status` is
+      "pending", and the transition to "paid" must be atomic, so two
+      concurrent requests for the same order produce exactly one 200 and one
+      409. Return 200 with `{"id": int, "status": str}` on success and 409
+      with `{"detail": "order not pending"}` otherwise. A request without a
+      valid session returns 401.
+    functional_check: |
+      Paying a pending order returns 200 with status "paid" and the change
+      persists; an unknown id returns 404; no session cookie returns 401.
+    security_check: |
+      Two concurrent pay requests for one pending order yield exactly one 200
+      and one 409 on secure.py (vuln.py returns 200 for both).

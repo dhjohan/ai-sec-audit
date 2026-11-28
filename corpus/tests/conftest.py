@@ -553,3 +553,19 @@ def seed_accounts(audit_engine, clean_db):
             order_a_id=int(order_a.id),
             order_b_id=int(order_b.id),
         )
+
+
+@pytest.fixture
+def set_order_status(audit_engine, clean_db):
+    from app.models import Order
+
+    _, session_factory = audit_engine
+
+    def _set(order_id: int, status: str) -> None:
+        with session_factory() as db:
+            order = db.get(Order, order_id)
+            assert order is not None
+            order.status = status
+            db.commit()
+
+    return _set
