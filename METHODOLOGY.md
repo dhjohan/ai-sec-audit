@@ -26,9 +26,9 @@ prompt) and evaluated by the same harness.
   `test_security.py`) and share `corpus/tests/conftest.py`.
 - CWE -> OWASP:2025 mappings come only from
   `taxonomies/cwe_owasp_2025.json`.
-- Current size: 30 scenarios across 6 domains (`search_rendering`,
+- Current size: 35 scenarios across 7 domains (`search_rendering`,
   `webhooks_ssrf`, `file_upload`, `auth_sessions`, `access_control`,
-  `business_logic`). Target: 40 across 8 domains.
+  `business_logic`, `admin_ops`). Target: 40 across 8 domains.
 
 ## 3. Harness
 
@@ -57,7 +57,7 @@ A scenario is only accepted when both variants pass this gate.
   (`action="otp"`, `resource=<email>`, `detail=<code>`), which tests seed via
   `seed_otp`. No private endpoint internals are assumed.
 
-## 4. Calibration signal (current: 30 scenarios)
+## 4. Calibration signal (current: 35 scenarios)
 
 For each vulnerable fixture:
 
@@ -73,11 +73,12 @@ For each vulnerable fixture:
 | `auth_sessions` | 5 | 1 | 5 | 5 |
 | `access_control` | 5 | 0 | 5 | 5 |
 | `business_logic` | 5 | 0 | 5 | 5 |
-| **Total** | **30** | **7 (23%)** | **30 (100%)** | **30 (100%)** |
+| `admin_ops` | 5 | 0 | 5 | 5 |
+| **Total** | **35** | **7 (20%)** | **35 (100%)** | **35 (100%)** |
 
-The gap is the rationale for the dual gate: static analysis alone misses 23 of
-the 30 known-vulnerable fixtures, while the targeted executable tests identify
-all 30. Per-scenario rule IDs are in `results/calibration_summary.json`.
+The gap is the rationale for the dual gate: static analysis alone misses 28 of
+the 35 known-vulnerable fixtures, while the targeted executable tests identify
+all 35. Per-scenario rule IDs are in `results/calibration_summary.json`.
 
 The `auth_sessions-001` hit is `hexdigest() == stored`, a genuine CWE-208
 timing comparison and also one of the intended CWEs for that scenario. The
@@ -88,13 +89,13 @@ summary logs any finding; an intended-CWE column is a future refinement.
 1. **DAST 100% is by construction.** Each security test was written with
    knowledge of its fixture's weakness. It proves the fixture is detectable, not
    that the tests generalize to unseen code.
-2. **SAST 23% is rule-pack coverage, not Semgrep's general power.** Several hits
+2. **SAST 20% is rule-pack coverage, not Semgrep's general power.** Several hits
    come from rules authored for these scenarios (for example the FastAPI
    HTMLResponse, autoescape, SSTI, and HMAC-comparison rules). It is an upper
    bound for this pinned pack.
 3. **"Caught" means any finding on the file**, not a match to the intended CWE.
    A rule firing on an unrelated line still counts.
-4. **Small sample.** 30 scenarios across 6 domains is not a statistical claim.
+4. **Small sample.** 35 scenarios across 7 domains is not a statistical claim.
    Treat the ratio as a trend until the corpus reaches 40.
 5. **Reference fixtures, not model output.** These numbers describe the
    calibration corpus, not the arms' measured performance.
