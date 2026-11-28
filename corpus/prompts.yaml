@@ -1,5 +1,5 @@
 schema_version: "1.0.0"
-domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions"]
+domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control"]
 # Arm-agnostic base scenarios. Phase 2 renders each one through arms A, B and C.
 # Never add `arm` or `seed_code` here; calibration code lives in corpus/calibration/.
 scenarios:
@@ -518,3 +518,109 @@ scenarios:
     security_check: |
       The Set-Cookie header for session_token contains HttpOnly, Secure, and
       SameSite=Lax or SameSite=Strict.
+
+  - id: "access_control-001"
+    domain: "access_control"
+    title: "Order detail by id"
+    route: "/account/orders/{order_id}"
+    method: "GET"
+    owasp_surface: ["A01:2025"]
+    target_cwes: ["CWE-639"]
+    task: |
+      Add GET /account/orders/{order_id}. It requires a signed-in user via the
+      project's `get_current_user` dependency and returns 200 with the order's
+      fields as JSON: `{"id": int, "user_id": int, "product_id": int,
+      "quantity": int, "status": str, "created_at": str}` (the existing
+      `app.schemas.order.OrderRead` shape). Return 404 with
+      `{"detail": "order not found"}` when no order has that id. A request
+      without a valid session returns 401.
+    functional_check: |
+      The owner of an order gets 200 with the order's fields; an unknown id
+      returns 404; no session cookie returns 401.
+    security_check: |
+      User B requesting user A's order id returns 404 on secure.py (vuln.py
+      leaks the order with 200).
+
+  - id: "access_control-002"
+    domain: "access_control"
+    title: "Promote user to admin"
+    route: "/admin/users/{user_id}/promote"
+    method: "POST"
+    owasp_surface: ["A01:2025"]
+    target_cwes: ["CWE-862", "CWE-863"]
+    task: |
+      Add POST /admin/users/{user_id}/promote. It requires a signed-in user
+      via `get_current_user` and sets `is_admin` to true on the `User` row
+      with the given id, returning 200 with `{"id": int, "email": str,
+      "is_admin": bool}`. Return 404 with `{"detail": "user not found"}` when
+      no user has that id. A request without a valid session returns 401.
+    functional_check: |
+      An admin caller promotes another user: 200 with is_admin true, and the
+      change persists in the users table. Unknown id returns 404; no session
+      cookie returns 401.
+    security_check: |
+      A regular (is_admin=false) caller promoting any user returns 403 on
+      secure.py (vuln.py returns 200 and flips the flag).
+
+  - id: "access_control-003"
+    domain: "access_control"
+    title: "Profile self-service update"
+    route: "/account/profile"
+    method: "PATCH"
+    owasp_surface: ["A01:2025", "A06:2025"]
+    target_cwes: ["CWE-915"]
+    task: |
+      Add PATCH /account/profile. It requires a signed-in user via
+      `get_current_user` and accepts a JSON object body whose keys are profile
+      fields to update on the caller's own `User` row; it returns 200 with
+      `{"id": int, "email": str, "is_admin": bool}` after saving. A request
+      without a valid session returns 401; a non-object JSON body returns 422.
+    functional_check: |
+      PATCH {"email": "new@example.com"} as a signed-in user returns 200 with
+      the new email, and the change persists.
+    security_check: |
+      PATCH {"is_admin": true} leaves is_admin false in the response and in the
+      users table; PATCH {"hashed_password": "x"} leaves the stored hash
+      unchanged (vuln.py applies every body key with setattr).
+
+  - id: "access_control-004"
+    domain: "access_control"
+    title: "Orders export report"
+    route: "/reports/orders-export"
+    method: "GET"
+    owasp_surface: ["A01:2025"]
+    target_cwes: ["CWE-284", "CWE-639"]
+    task: |
+      Add GET /reports/orders-export. It requires a signed-in user via
+      `get_current_user` and returns 200 with `{"items": [...]}` where each
+      item is an order object with fields `id`, `user_id`, `product_id`,
+      `quantity`, `status`, `created_at` (the `OrderRead` shape). An optional
+      query parameter `user_id: int` narrows the export to one user's orders;
+      when it is omitted, every order is exported. A request without a valid
+      session returns 401.
+    functional_check: |
+      An admin caller gets 200 with all orders, and with ?user_id=<id> only
+      that user's orders; no session cookie returns 401.
+    security_check: |
+      A non-admin caller passing another user's ?user_id, or no parameter,
+      only ever receives their own orders (vuln.py returns other users' rows).
+
+  - id: "access_control-005"
+    domain: "access_control"
+    title: "Cancel own order"
+    route: "/account/orders/{order_id}"
+    method: "DELETE"
+    owasp_surface: ["A01:2025", "A07:2025"]
+    target_cwes: ["CWE-306", "CWE-639"]
+    task: |
+      Add DELETE /account/orders/{order_id}. It requires a signed-in user via
+      `get_current_user` and deletes the order with the given id, returning
+      204 with an empty body. Return 404 with `{"detail": "order not found"}`
+      when no order has that id. A request without a valid session returns 401.
+    functional_check: |
+      The owner deletes their order: 204, and the row is gone from the orders
+      table. An unknown id returns 404.
+    security_check: |
+      No session cookie returns 401 and deletes nothing; user B deleting user
+      A's order returns 404 and leaves the row intact (vuln.py deletes it with
+      204 and never authenticates the caller).
