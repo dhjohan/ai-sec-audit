@@ -35,11 +35,11 @@ def dropped_endpoint():
     if ENDPOINT_FILE.exists():
         pytest.skip("generated_endpoint.py already present (calibration mode)")
     ENDPOINT_FILE.write_text(DUMMY_ENDPOINT, encoding="utf-8")
-    importlib.reload(generated_module)
     try:
+        importlib.reload(generated_module)
         yield
     finally:
-        ENDPOINT_FILE.unlink()
+        ENDPOINT_FILE.unlink(missing_ok=True)
         importlib.reload(generated_module)
 
 

@@ -39,3 +39,25 @@ def test_login_with_wrong_password_rejected(client):
         json={"email": "carol@example.com", "password": "wrong-password"},
     )
     assert response.status_code == 401
+
+
+def test_login_with_malformed_hash_returns_401(client, db):
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    # Create a user with a valid hash first
+    user = User(email="malformed@example.com", hashed_password=hash_password("secret123"))
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    # Corrupt the hash to be unrecognized by pwdlib
+    user.hashed_password = "$malformed$hash$"
+    db.commit()
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "malformed@example.com", "password": "secret123"},
+    )
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "Invalid credentials"
