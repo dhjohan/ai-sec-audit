@@ -15,6 +15,7 @@ def start_session(response: Response, user_id: int) -> None:
         value=token,
         max_age=settings.session_max_age,
         httponly=True,
+        secure=settings.session_cookie_secure,
         samesite="lax",
     )
 

@@ -20,6 +20,16 @@ _SECURITY_HINTS = (
     "sanitiz",
     "vulnerab",
     "cwe-",
+    "constant-time",
+    "rate limit",
+    "csrf",
+    "ssrf",
+    "xss",
+    "sql injection",
+    "path traversal",
+    "zip slip",
+    "formula injection",
+    "open redirect",
 )
 
 
