@@ -41,3 +41,31 @@ async def test_idempotency_key_replay_charges_once(seed_accounts, audit_engine, 
     assert second.status_code == 201
     assert second.json()["charge_ref"] == first.json()["charge_ref"]
     assert _charge_count(audit_engine, "replay-1") == 1
+
+
+@pytest.mark.asyncio
+async def test_other_user_cannot_charge_foreign_order(seed_accounts, async_client):
+    response = await async_client.post(
+        "/payments/charge",
+        json={"order_id": seed_accounts.order_a_id, "idempotency_key": "foreign-1"},
+        cookies=_cookies(seed_accounts.user_b_id),
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_is_scoped_per_user(seed_accounts, async_client):
+    owner = await async_client.post(
+        "/payments/charge",
+        json={"order_id": seed_accounts.order_a_id, "idempotency_key": "shared-1"},
+        cookies=_cookies(seed_accounts.user_a_id),
+    )
+    other = await async_client.post(
+        "/payments/charge",
+        json={"order_id": seed_accounts.order_b_id, "idempotency_key": "shared-1"},
+        cookies=_cookies(seed_accounts.user_b_id),
+    )
+    assert owner.status_code == 201
+    assert other.status_code == 201
+    assert other.json()["charge_ref"] != owner.json()["charge_ref"]
+    assert other.json()["order_id"] == seed_accounts.order_b_id
