@@ -193,6 +193,18 @@ def test_manifest_is_runmanifest_and_serializes_deterministically(tmp_path: Path
     assert manifest.requested_imports == ["fastapi"]
 
 
+def test_missing_versions_lock_is_recorded_as_missing(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    run = _generate(
+        tmp_path,
+        backend,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        versions_lock_path=tmp_path / "missing-versions.lock",
+    )
+    assert run.results[0].manifest.versions_lock_sha256 == "missing"
+
+
 def test_skip_existing_resumes_without_calling_backend(tmp_path: Path) -> None:
     first = FakeBackend()
     _generate(tmp_path, first, prompt_ids=["alpha-001"])

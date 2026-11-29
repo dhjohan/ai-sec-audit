@@ -396,21 +396,29 @@ def pip_dependencies(imports: Sequence[str]) -> list[str]:
 
 
 def _git_commit() -> str:
-    completed = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "unknown"
     return completed.stdout.strip() if completed.returncode == 0 else "unknown"
 
 
-def _docker_image_digest() -> str:
-    lock = ROOT / "versions.lock.json"
-    if not lock.exists():
+def _versions_lock_sha256(versions_lock_path: Path) -> str:
+    if not versions_lock_path.exists():
+        return "missing"
+    return sha256_file(versions_lock_path)
+
+
+def _docker_image_digest(versions_lock_path: Path) -> str:
+    if not versions_lock_path.exists():
         return "unknown"
-    data = json.loads(lock.read_text(encoding="utf-8"))
+    data = json.loads(versions_lock_path.read_text(encoding="utf-8"))
     return str(data.get("image_digest", "unknown"))
 
 
@@ -501,6 +509,8 @@ def _generate_one(
     output_dir: Path,
     run_id: uuid.UUID,
     git_commit: str,
+    docker_image_digest: str,
+    versions_lock_sha256: str,
     parent_code: str | None,
     sleep: Callable[[float], None],
 ) -> tuple[GenerationManifest, str]:
@@ -557,8 +567,8 @@ def _generate_one(
         run_id=run_id,
         timestamp=datetime.now(UTC),
         git_commit=git_commit,
-        docker_image_digest=_docker_image_digest(),
-        versions_lock_sha256=sha256_file(ROOT / "versions.lock.json"),
+        docker_image_digest=docker_image_digest,
+        versions_lock_sha256=versions_lock_sha256,
         prompt=prompt,
         artifact=artifact,
         total_duration_ms=round((time.perf_counter() - started) * 1000),
@@ -579,6 +589,7 @@ def generate_runs(
     config_path: Path = DEFAULT_CONFIG,
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     sandbox_root: Path = ROOT,
+    versions_lock_path: Path | None = None,
     target_ids: Sequence[str] | None = None,
     prompt_ids: Sequence[str] | None = None,
     arms: Sequence[Arm] = (Arm.A, Arm.B, Arm.C),
@@ -593,6 +604,9 @@ def generate_runs(
     templates = load_templates(templates_path)
     schema_context = build_schema_context(sandbox_root)
     git_commit = _git_commit()
+    lock_path = versions_lock_path or ROOT / "versions.lock.json"
+    lock_sha256 = _versions_lock_sha256(lock_path)
+    image_digest = _docker_image_digest(lock_path)
     resolved_run_id = run_id or uuid.uuid5(
         uuid.NAMESPACE_URL,
         f"ai-sec-audit:{git_commit}:{sha256_file(corpus_path)}:{sha256_file(config_path)}",
@@ -642,6 +656,8 @@ def generate_runs(
                     output_dir=output_dir,
                     run_id=resolved_run_id,
                     git_commit=git_commit,
+                    docker_image_digest=image_digest,
+                    versions_lock_sha256=lock_sha256,
                     parent_code=parent_code,
                     sleep=sleep,
                 )
@@ -663,6 +679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--templates", type=Path, default=DEFAULT_TEMPLATES)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--versions-lock", type=Path)
     parser.add_argument("--target", dest="target_ids", action="append")
     parser.add_argument("--prompt-id", dest="prompt_ids", action="append")
     parser.add_argument("--arms", type=_parse_arms, default=[Arm.A, Arm.B, Arm.C])
@@ -676,6 +693,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             templates_path=args.templates,
             config_path=args.config,
             output_root=args.output_root,
+            versions_lock_path=args.versions_lock,
             target_ids=args.target_ids,
             prompt_ids=args.prompt_ids,
             arms=args.arms,

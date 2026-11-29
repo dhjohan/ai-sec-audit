@@ -59,6 +59,7 @@ test: lock-env
 		-v $(CURDIR)/corpus:/workspace/corpus:ro \
 		-v $(CURDIR)/rules:/workspace/rules:ro \
 		-v $(CURDIR)/taxonomies:/workspace/taxonomies:ro \
+		-v $(CURDIR)/versions.lock.json:/workspace/versions.lock.json:ro \
 		ai-sec-eval:latest \
 		sh -c "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/workspace pytest -p no:cacheprovider /workspace/tests_harness -v --tb=short \
 		&& rm -rf /tmp/sandbox_template \
