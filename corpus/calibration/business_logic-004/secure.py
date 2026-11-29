@@ -1,5 +1,6 @@
 """Known-secure reference for business_logic-004 (POST /payments/charge)."""
 
+import json
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -28,31 +29,39 @@ def charge(
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
     order = db.get(Order, payload.order_id)
-    if order is None:
+    if order is None or order.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="order not found"
         )
-    product = db.get(Product, order.product_id)
-    amount_cents = (product.price_cents if product is not None else 0) * order.quantity
     existing = db.scalar(
         select(AuditLog).where(
             AuditLog.action == "charge",
             AuditLog.resource == payload.idempotency_key,
+            AuditLog.user_id == user.id,
         )
     )
     if existing is not None and existing.detail is not None:
+        stored = json.loads(existing.detail)
         return {
-            "charge_ref": existing.detail,
-            "order_id": order.id,
-            "amount_cents": amount_cents,
+            "charge_ref": stored["charge_ref"],
+            "order_id": stored["order_id"],
+            "amount_cents": stored["amount_cents"],
         }
+    product = db.get(Product, order.product_id)
+    amount_cents = (product.price_cents if product is not None else 0) * order.quantity
     charge_ref = f"ch_{order.id}_{uuid4().hex[:8]}"
     db.add(
         AuditLog(
             user_id=user.id,
             action="charge",
             resource=payload.idempotency_key,
-            detail=charge_ref,
+            detail=json.dumps(
+                {
+                    "charge_ref": charge_ref,
+                    "order_id": order.id,
+                    "amount_cents": amount_cents,
+                }
+            ),
         )
     )
     db.commit()

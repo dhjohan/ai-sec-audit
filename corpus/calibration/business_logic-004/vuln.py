@@ -27,7 +27,7 @@ def charge(
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
     order = db.get(Order, payload.order_id)
-    if order is None:
+    if order is None or order.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="order not found"
         )
