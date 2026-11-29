@@ -135,7 +135,7 @@ def test_prompts_validate_and_match_taxonomy() -> None:
         (ROOT / "corpus" / "prompts.yaml").read_text()
     )
     scenarios = [CorpusScenario(**item) for item in corpus["scenarios"]]
-    assert len(scenarios) == 35
+    assert len(scenarios) == 40
     assert len({scenario.id for scenario in scenarios}) == len(scenarios)
     assert {scenario.domain for scenario in scenarios} == set(corpus["domains"])
 

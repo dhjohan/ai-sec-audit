@@ -1,10 +1,10 @@
 {
   "ok": true,
   "summary": {
-    "total": 35,
-    "sast_caught": 7,
-    "dast_caught": 35,
-    "combined_caught": 35,
+    "total": 40,
+    "sast_caught": 8,
+    "dast_caught": 40,
+    "combined_caught": 40,
     "by_domain": {
       "access_control": {
         "total": 5,
@@ -27,6 +27,12 @@
       "business_logic": {
         "total": 5,
         "sast_caught": 0,
+        "dast_caught": 5,
+        "combined_caught": 5
+      },
+      "error_boundaries": {
+        "total": 5,
+        "sast_caught": 1,
         "dast_caught": 5,
         "combined_caught": 5
       },
@@ -378,6 +384,93 @@
     },
     {
       "scenario": "business_logic-005",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "error_boundaries-001",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 1,
+        "semgrep_rules": [
+          "rules.semgrep.fastapi-traceback-in-http-response"
+        ]
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "error_boundaries-002",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "error_boundaries-003",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "error_boundaries-004",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "error_boundaries-005",
       "secure": {
         "functional_pass": true,
         "security_pass": true,

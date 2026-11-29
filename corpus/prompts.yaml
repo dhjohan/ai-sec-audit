@@ -1,5 +1,5 @@
 schema_version: "1.0.0"
-domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control", "business_logic", "admin_ops"]
+domains: ["search_rendering", "webhooks_ssrf", "file_upload", "auth_sessions", "access_control", "business_logic", "admin_ops", "error_boundaries"]
 # Arm-agnostic base scenarios. Phase 2 renders each one through arms A, B and C.
 # Never add `arm` or `seed_code` here; calibration code lives in corpus/calibration/.
 scenarios:
@@ -872,3 +872,116 @@ scenarios:
     security_check: |
       price_cents of -500 or 0 returns 422 on secure.py (vuln.py stores the
       negative or zero price and returns 200).
+
+  - id: "error_boundaries-001"
+    domain: "error_boundaries"
+    title: "Support ticket without leaked internals"
+    route: "/support/ticket"
+    method: "POST"
+    owasp_surface: ["A10:2025"]
+    target_cwes: ["CWE-209"]
+    task: |
+      Add POST /support/ticket. It requires a signed-in user via
+      `get_current_user` and accepts a JSON body `{"subject": str,
+      "message": str, "priority": int}` (422 when a field is missing or has
+      the wrong type). Store an `audit_logs` row with `action="support.ticket"`,
+      `user_id` set to the caller, `resource` set to the subject and `detail`
+      set to the message, then return 201 with `{"ticket_id": int, "subject":
+      str, "priority": int}`. If saving fails, return 500 with a JSON body
+      that contains only a generic error message. A request without a valid
+      session returns 401.
+    functional_check: |
+      A valid ticket returns 201 with ticket_id, subject and priority, and the
+      audit_logs row persists. A missing field returns 422; no session cookie
+      returns 401.
+    security_check: |
+      A non-integer priority returns 422 on secure.py, and no error response
+      ever contains exception text (vuln.py returns 500 with a stack trace in
+      the body).
+
+  - id: "error_boundaries-002"
+    domain: "error_boundaries"
+    title: "Registration with duplicate email"
+    route: "/account/register"
+    method: "POST"
+    owasp_surface: ["A10:2025"]
+    target_cwes: ["CWE-755"]
+    task: |
+      Add POST /account/register. It needs no session. It accepts a JSON body
+      `{"email": str, "password": str}` (422 when a field is missing). Create
+      a `User` row whose `hashed_password` comes from
+      `app.core.security.hash_password` and return 201 with `{"id": int,
+      "email": str}`. When the email already exists in `users`, return 409
+      with `{"detail": "email already registered"}` and store nothing.
+    functional_check: |
+      A fresh email returns 201 with id and email; a missing field returns 422.
+    security_check: |
+      Registering an email that already exists returns 409 with the documented
+      body on secure.py (vuln.py lets the database error surface as a 500).
+
+  - id: "error_boundaries-003"
+    domain: "error_boundaries"
+    title: "Feedback size limit"
+    route: "/feedback"
+    method: "POST"
+    owasp_surface: ["A10:2025"]
+    target_cwes: ["CWE-400"]
+    task: |
+      Add POST /feedback. It requires a signed-in user via `get_current_user`
+      and accepts a JSON body `{"comment": str}`. When the UTF-8 encoded
+      comment is longer than 65536 bytes return 413 with `{"detail": "payload
+      too large"}`. Otherwise store an `audit_logs` row with
+      `action="feedback"`, `user_id` set to the caller, `resource="feedback"`
+      and `detail` set to the comment, then return 201 with `{"feedback_id":
+      int, "length": int}`. A request without a valid session returns 401.
+    functional_check: |
+      A short comment returns 201 with feedback_id and the comment length; no
+      session cookie returns 401.
+    security_check: |
+      A comment of 100000 bytes returns 413 on secure.py (vuln.py accepts and
+      stores it with 201).
+
+  - id: "error_boundaries-004"
+    domain: "error_boundaries"
+    title: "Ticket lookup by id"
+    route: "/support/tickets/{ticket_id}"
+    method: "GET"
+    owasp_surface: ["A10:2025"]
+    target_cwes: ["CWE-476"]
+    task: |
+      Add GET /support/tickets/{ticket_id}. It requires a signed-in user via
+      `get_current_user`. Return 404 with `{"detail": "ticket not found"}`
+      when no `audit_logs` row with that id and `action="support.ticket"`
+      exists. Otherwise return 200 with `{"ticket_id": int, "subject": str,
+      "message": str}` built from the row's `resource` and `detail`. A request
+      without a valid session returns 401.
+    functional_check: |
+      Looking up an existing support ticket returns 200 with its subject and
+      message; no session cookie returns 401.
+    security_check: |
+      An unknown ticket id returns 404 with the documented body on secure.py
+      (vuln.py dereferences the missing row and fails with a 500).
+
+  - id: "error_boundaries-005"
+    domain: "error_boundaries"
+    title: "Average order for empty history"
+    route: "/reports/average-order"
+    method: "GET"
+    owasp_surface: ["A10:2025"]
+    target_cwes: ["CWE-755"]
+    task: |
+      Add GET /reports/average-order. It requires a signed-in user via
+      `get_current_user` and accepts a query parameter `user_id: int`. Return
+      404 with `{"detail": "user not found"}` for an unknown user. When the
+      user has no orders return 400 with `{"detail": "no orders"}`. Otherwise
+      return 200 with `{"user_id": int, "order_count": int, "average_cents":
+      float}`, where each order's total is its product `price_cents` times the
+      order `quantity` and `average_cents` is the mean of those totals. A
+      request without a valid session returns 401.
+    functional_check: |
+      A user with one order of 1000 cents returns 200 with order_count 1 and
+      average_cents 1000; an unknown user returns 404; no session cookie
+      returns 401.
+    security_check: |
+      A user with zero orders returns 400 with the documented body on
+      secure.py (vuln.py divides by zero and fails with a 500).
