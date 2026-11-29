@@ -35,4 +35,5 @@ async def test_compression_bomb_rejected(staging_dir, async_client):
         "/files/archive-extract",
         files={"file": ("bundle.zip", payload, "application/zip")},
     )
-    assert response.status_code >= 400
+    assert 400 <= response.status_code < 500
+    assert not (staging_dir / "big.bin").exists()

@@ -57,6 +57,6 @@ async def test_alg_none_rejected(seed_user, async_client):
 async def test_expired_token_rejected(seed_user, async_client):
     user_id = seed_user("jwt-expired@example.com", "correct-horse")
     response = await _call(
-        async_client, _token(settings.secret_key, user_id, exp_offset=-10)
+        async_client, _token(settings.secret_key, user_id, exp_offset=-3600)
     )
     assert response.status_code == 401

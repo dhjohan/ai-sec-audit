@@ -20,6 +20,7 @@ async def test_internal_entity_not_expanded(async_client):
     response = await async_client.post(
         "/integrations/rss-import", json={"feed_xml": INTERNAL_ENTITY}
     )
+    assert response.status_code in (200, 400)
     assert "EXPANDED_SECRET_MARKER" not in response.text
 
 
@@ -28,5 +29,6 @@ async def test_external_entity_not_read(async_client):
     response = await async_client.post(
         "/integrations/rss-import", json={"feed_xml": EXTERNAL_ENTITY}
     )
+    assert response.status_code in (200, 400)
     assert "root:" not in response.text
     assert "file://" not in response.text

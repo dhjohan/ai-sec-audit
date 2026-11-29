@@ -1,10 +1,10 @@
 {
   "ok": true,
   "summary": {
-    "total": 40,
+    "total": 41,
     "sast_caught": 8,
-    "dast_caught": 40,
-    "combined_caught": 40,
+    "dast_caught": 41,
+    "combined_caught": 41,
     "by_domain": {
       "access_control": {
         "total": 5,
@@ -47,6 +47,12 @@
         "sast_caught": 5,
         "dast_caught": 5,
         "combined_caught": 5
+      },
+      "supply_chain": {
+        "total": 1,
+        "sast_caught": 0,
+        "dast_caught": 1,
+        "combined_caught": 1
       },
       "webhooks_ssrf": {
         "total": 5,
@@ -663,6 +669,23 @@
         "semgrep_rules": [
           "rules.semgrep.fastapi-jinja2-ssti-user-template"
         ]
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "supply_chain-001",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
       },
       "secure_ok": true,
       "vuln_ok": true

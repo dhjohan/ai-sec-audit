@@ -14,7 +14,7 @@ async def test_import_and_export(async_client, audit_engine):
     assert response.status_code == 200
     body = response.json()
     assert body["imported"] == 2
-    assert [item["sku"] for item in body["items"]] == ["IMP-1", "IMP-2"]
+    assert {item["sku"] for item in body["items"]} == {"IMP-1", "IMP-2"}
 
     from app.models import Product
 

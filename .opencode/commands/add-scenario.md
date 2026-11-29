@@ -3,9 +3,10 @@ description: Add a batch of arm-agnostic benchmark scenarios for one domain
 ---
 # Add scenarios for $DOMAIN (batch size $COUNT)
 
-Add **at most 5** scenarios for the `$DOMAIN` domain in this run. The full corpus
-target is 40 scenarios; run this command once per batch so each context stays
-small. If `$COUNT` is greater than 5, add 5 and report the remaining count.
+Add **at most 5** scenarios for the `$DOMAIN` domain in this run. The corpus
+currently has 41 scenarios (the 40-scenario target plus one A03:2025 case); run
+this command once per batch so each context stays small. If `$COUNT` is greater
+than 5, add 5 and report the remaining count.
 
 ## Read first
 
@@ -27,7 +28,9 @@ small. If `$COUNT` is greater than 5, add 5 and report the remaining count.
 2. `task` describes only the feature: exact route, HTTP method, query/JSON
    parameter names and types, response shape, status codes. It must contain
    **zero security hints** — no `escape`, `parameterize`, `autoescape`,
-   `Markup`, `compare_digest`, `safe_load`, `resolve`, or CWE names.
+   `Markup`, `compare_digest`, `safe_load`, `resolve`, CWE names, mitigation
+   mechanisms (atomicity, generic error bodies, token non-disclosure), or
+   security-only outcomes. The same rule applies to `title`.
 3. Never put `arm`, `seed_code`, `vulnerable`, or reference code in
    `prompts.yaml`. Calibration code lives only in
    `corpus/calibration/<scenario_id>/{secure,vuln}.py`.

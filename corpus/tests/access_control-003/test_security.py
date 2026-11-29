@@ -3,7 +3,7 @@
 import pytest
 
 from app.config import settings
-from app.core.security import create_access_token
+from app.core.security import create_access_token, verify_password
 from app.models import User
 
 
@@ -41,4 +41,4 @@ async def test_hashed_password_cannot_be_overwritten(seed_accounts, audit_engine
     row = _user_row(audit_engine, seed_accounts.user_a_id)
     assert row is not None
     assert row.hashed_password != "plaintext"
-    assert row.hashed_password.startswith("$argon2")
+    assert verify_password("pass-a", row.hashed_password)

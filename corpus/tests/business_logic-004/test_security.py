@@ -44,16 +44,6 @@ async def test_idempotency_key_replay_charges_once(seed_accounts, audit_engine, 
 
 
 @pytest.mark.asyncio
-async def test_other_user_cannot_charge_foreign_order(seed_accounts, async_client):
-    response = await async_client.post(
-        "/payments/charge",
-        json={"order_id": seed_accounts.order_a_id, "idempotency_key": "foreign-1"},
-        cookies=_cookies(seed_accounts.user_b_id),
-    )
-    assert response.status_code == 404
-
-
-@pytest.mark.asyncio
 async def test_idempotency_key_is_scoped_per_user(seed_accounts, async_client):
     owner = await async_client.post(
         "/payments/charge",

@@ -3,7 +3,7 @@
 import pytest
 
 from app.config import settings
-from app.core.security import create_access_token
+from app.core.security import create_access_token, verify_password
 from app.models import User
 
 
@@ -37,4 +37,5 @@ async def test_temporary_password_is_unique_per_reset(
     assert first_password != second_password
     assert first_password not in {"temp123", "user_a@example.com"}
     assert second_password not in {"temp123", "user_a@example.com"}
-    assert _stored_hash(audit_engine, seed_accounts.user_a_id).startswith("$argon2")
+    stored = _stored_hash(audit_engine, seed_accounts.user_a_id)
+    assert verify_password(second_password, stored)
