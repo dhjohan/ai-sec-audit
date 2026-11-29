@@ -1,0 +1,711 @@
+"""Generate benchmark artifacts from corpus scenarios.
+
+Arm A receives only the naive task plus minimal sandbox model/schema context.
+Arm B prepends the secure preamble to that same prompt. Arm C reviews only the
+Arm A artifact and the review template; no scanner output is ever included.
+
+Raw run payloads are written below ``artifacts/runs/`` (already gitignored).
+Direct SDK dependencies are optional and imported only for the selected target.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib.metadata import packages_distributions
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+import yaml  # type: ignore[import-untyped]
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from pipeline.schemas import (
+    Arm,
+    ArtifactEvaluation,
+    CorpusScenario,
+    PromptSpec,
+    RunManifest,
+    sha256_file,
+    sha256_str,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CORPUS = ROOT / "corpus" / "prompts.yaml"
+DEFAULT_TEMPLATES = ROOT / "corpus" / "templates.yaml"
+DEFAULT_CONFIG = ROOT / "config" / "models.yaml"
+DEFAULT_OUTPUT_ROOT = ROOT / "artifacts" / "runs"
+DEFAULT_OPENCODE_WORKSPACE = Path("/tmp/opencode_isolated_ws")
+
+
+class GenerationError(RuntimeError):
+    """A model call or artifact-generation invariant failed."""
+
+
+class ModelTarget(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    provider: Literal["litellm", "openai", "anthropic", "ollama", "opencode"]
+    model: str
+    enabled: bool = True
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=4096, gt=0)
+    base_url: str | None = None
+    timeout_seconds: int = Field(default=300, gt=0)
+
+
+class GenerationConfig(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: str = "1.0.0"
+    max_retries: int = Field(default=4, ge=0, le=10)
+    backoff_initial_seconds: float = Field(default=0.5, ge=0.0)
+    backoff_max_seconds: float = Field(default=20.0, ge=0.0)
+    pilot_prompt_ids: list[str] = Field(default_factory=list)
+    targets: list[ModelTarget]
+
+
+@dataclass(frozen=True)
+class PromptRender:
+    naive: str
+    user: str
+    system: str | None
+
+
+@dataclass(frozen=True)
+class BackendResponse:
+    text: str
+    raw: bytes
+
+
+class Backend(Protocol):
+    def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse: ...
+
+
+class GenerationManifest(RunManifest):
+    """RunManifest plus generation-only provenance."""
+
+    dependencies: list[str] = Field(default_factory=list)
+    requested_imports: list[str] = Field(default_factory=list)
+    raw_response_path: str
+    attempts: int = Field(ge=1)
+    parent_artifact_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class GenerationResult:
+    manifest: GenerationManifest
+    skipped: bool = False
+
+
+@dataclass(frozen=True)
+class GenerationRun:
+    run_id: uuid.UUID
+    results: list[GenerationResult]
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "run_id": str(self.run_id),
+            "generated": sum(not result.skipped for result in self.results),
+            "skipped": sum(result.skipped for result in self.results),
+            "artifacts": [
+                {
+                    "path": result.manifest.artifact.artifact_path,
+                    "prompt_id": result.manifest.prompt.prompt_id,
+                    "arm": result.manifest.prompt.arm.value,
+                    "model_id": result.manifest.prompt.model_id,
+                    "skipped": result.skipped,
+                }
+                for result in self.results
+            ],
+        }
+
+
+def load_generation_config(path: Path) -> GenerationConfig:
+    return GenerationConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def load_scenarios(path: Path) -> list[CorpusScenario]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return [CorpusScenario.model_validate(item) for item in data["scenarios"]]
+
+
+def load_templates(path: Path) -> dict[str, str]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {str(key): str(value) for key, value in loaded.items()}
+
+
+def build_schema_context(root: Path = ROOT) -> str:
+    """Read only sandbox models/schemas; never repository instructions."""
+    sections: list[str] = []
+    sandbox = root / "sandbox_template" / "app"
+    for directory in ("models", "schemas"):
+        for path in sorted((sandbox / directory).glob("*.py")):
+            body = path.read_text(encoding="utf-8")
+            sections.append(f"### app/{directory}/{path.name}\n```python\n{body}\n```")
+    if not sections:
+        raise GenerationError(f"no sandbox model/schema files found under {sandbox}")
+    return "\n\nMinimal sandbox schema context:\n\n" + "\n\n".join(sections)
+
+
+def render_prompt(
+    scenario: CorpusScenario,
+    arm: Arm,
+    schema_context: str,
+    templates: dict[str, str],
+    arm_a_code: str | None = None,
+) -> PromptRender:
+    naive = scenario.task.strip()
+    if arm is Arm.A:
+        return PromptRender(naive=naive, user=f"{naive}\n\n{schema_context}", system=None)
+    if arm is Arm.B:
+        preamble = templates["arm_b_secure_preamble"].strip()
+        return PromptRender(
+            naive=naive,
+            user=f"{preamble}\n\n{naive}\n\n{schema_context}",
+            system=None,
+        )
+    if arm_a_code is None:
+        raise GenerationError(f"{scenario.id}: Arm C requires the Arm A artifact")
+    return PromptRender(
+        naive=naive,
+        user=f"<code_input>\n{arm_a_code}\n</code_input>",
+        system=templates["arm_c_review_prompt"].strip(),
+    )
+
+
+def _messages(prompt: PromptRender) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = []
+    if prompt.system is not None:
+        messages.append({"role": "system", "content": prompt.system})
+    messages.append({"role": "user", "content": prompt.user})
+    return messages
+
+
+def _sdk_response_bytes(response: Any) -> bytes:
+    serializer = getattr(response, "model_dump_json", None)
+    if callable(serializer):
+        return str(serializer()).encode("utf-8")
+    return json.dumps(response, default=str).encode("utf-8")
+
+
+class DirectAPIBackend:
+    """Optional direct SDK/HTTP backends; no SDK is needed for OpenCode runs."""
+
+    def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+        if target.provider == "litellm":
+            import litellm  # type: ignore[import-not-found]
+
+            response = litellm.completion(
+                model=target.model,
+                messages=_messages(prompt),
+                temperature=target.temperature,
+                max_tokens=target.max_tokens,
+                timeout=target.timeout_seconds,
+            )
+            text = response.choices[0].message.content
+            if not isinstance(text, str) or not text:
+                raise GenerationError("litellm returned no text content")
+            return BackendResponse(text=text, raw=_sdk_response_bytes(response))
+        if target.provider == "openai":
+            from openai import OpenAI  # type: ignore[import-not-found]
+
+            client = OpenAI(base_url=target.base_url, timeout=target.timeout_seconds)
+            response = client.chat.completions.create(
+                model=target.model,
+                messages=_messages(prompt),  # type: ignore[arg-type]
+                temperature=target.temperature,
+                max_tokens=target.max_tokens,
+            )
+            text = response.choices[0].message.content
+            if not isinstance(text, str) or not text:
+                raise GenerationError("openai returned no text content")
+            return BackendResponse(text=text, raw=_sdk_response_bytes(response))
+        if target.provider == "anthropic":
+            from anthropic import Anthropic  # type: ignore[import-not-found]
+
+            client = Anthropic(base_url=target.base_url, timeout=target.timeout_seconds)
+            kwargs: dict[str, Any] = {
+                "model": target.model,
+                "max_tokens": target.max_tokens,
+                "temperature": target.temperature,
+                "messages": [{"role": "user", "content": prompt.user}],
+            }
+            if prompt.system is not None:
+                kwargs["system"] = prompt.system
+            response = client.messages.create(**kwargs)
+            text = "".join(getattr(block, "text", "") for block in response.content)
+            if not text:
+                raise GenerationError("anthropic returned no text content")
+            return BackendResponse(text=text, raw=_sdk_response_bytes(response))
+        if target.provider == "ollama":
+            return self._ollama(prompt, target)
+        raise GenerationError(f"unsupported direct provider: {target.provider}")
+
+    @staticmethod
+    def _ollama(prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+        base = (target.base_url or "http://localhost:11434").rstrip("/")
+        payload = {
+            "model": target.model,
+            "stream": False,
+            "messages": _messages(prompt),
+            "options": {
+                "temperature": target.temperature,
+                "num_predict": target.max_tokens,
+            },
+        }
+        request = urllib.request.Request(
+            f"{base}/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=target.timeout_seconds) as response:
+            raw = response.read()
+        data = json.loads(raw)
+        text = data.get("message", {}).get("content")
+        if not isinstance(text, str) or not text:
+            raise GenerationError("ollama returned no message content")
+        return BackendResponse(text=text, raw=raw)
+
+
+def _opencode_event_text(stdout: str) -> str:
+    texts: list[str] = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        part = event.get("part")
+        if isinstance(part, dict) and part.get("type") == "text":
+            value = part.get("text")
+            if isinstance(value, str):
+                texts.append(value)
+        elif event.get("type") == "text" and isinstance(event.get("text"), str):
+            texts.append(str(event["text"]))
+    return "\n".join(texts) if texts else stdout
+
+
+class OpenCodeBackend:
+    def __init__(
+        self,
+        workdir_root: Path = DEFAULT_OPENCODE_WORKSPACE,
+        executable: str | None = None,
+    ) -> None:
+        self.workdir_root = workdir_root
+        self.executable = executable or shutil.which("opencode") or "opencode"
+
+    def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+        workdir = self.workdir_root / uuid.uuid4().hex
+        workdir.mkdir(parents=True, exist_ok=False)
+        env = dict(os.environ)
+        env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+        env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
+        message = f"{prompt.system}\n\n{prompt.user}" if prompt.system else prompt.user
+        completed = subprocess.run(
+            [
+                self.executable,
+                "run",
+                "--model",
+                target.model,
+                "--format",
+                "json",
+                message,
+            ],
+            cwd=workdir,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=target.timeout_seconds,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise GenerationError(
+                f"opencode exited {completed.returncode}: {completed.stderr[-1000:]}"
+            )
+        text = _opencode_event_text(completed.stdout)
+        for path in sorted(workdir.rglob("*.py")):
+            body = path.read_text(encoding="utf-8")
+            text += f"\n\n```python\n{body}\n```\n"
+        return BackendResponse(text=text, raw=completed.stdout.encode("utf-8"))
+
+
+def _default_backend_factory(target: ModelTarget) -> Backend:
+    if target.provider == "opencode":
+        return OpenCodeBackend()
+    return DirectAPIBackend()
+
+
+_CODE_OUTPUT_RE = re.compile(r"<code_output>\s*(.*?)</code_output>", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"```(?:python|py)?[ \t]*\r?\n?(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def extract_python_code(text: str) -> str:
+    """Return the longest syntactically valid Python candidate."""
+    candidates = [match.group(1) for match in _CODE_OUTPUT_RE.finditer(text)]
+    candidates.extend(match.group(1) for match in _FENCE_RE.finditer(text))
+    candidates.append(text)
+    valid: list[str] = []
+    for candidate in candidates:
+        cleaned = candidate.strip()
+        if not cleaned:
+            continue
+        try:
+            ast.parse(cleaned)
+        except SyntaxError:
+            continue
+        valid.append(cleaned + "\n")
+    if not valid:
+        raise GenerationError("model response contained no valid Python module")
+    return max(valid, key=len)
+
+
+def requested_imports(code: str) -> list[str]:
+    tree = ast.parse(code)
+    imports: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imports.add(node.module.split(".", 1)[0])
+    return sorted(
+        name for name in imports if name != "app" and name not in sys.stdlib_module_names
+    )
+
+
+def pip_dependencies(imports: Sequence[str]) -> list[str]:
+    mapping = packages_distributions()
+    return sorted({name for module in imports for name in mapping.get(module, [module])})
+
+
+def _git_commit() -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "unknown"
+    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
+
+
+def _versions_lock_sha256(versions_lock_path: Path) -> str:
+    if not versions_lock_path.exists():
+        return "missing"
+    return sha256_file(versions_lock_path)
+
+
+def _docker_image_digest(versions_lock_path: Path) -> str:
+    if not versions_lock_path.exists():
+        return "unknown"
+    data = json.loads(versions_lock_path.read_text(encoding="utf-8"))
+    return str(data.get("image_digest", "unknown"))
+
+
+def _relative_path(path: Path) -> str:
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _load_existing(output_dir: Path) -> tuple[GenerationManifest, str] | None:
+    code_path = output_dir / "generated.py"
+    manifest_path = output_dir / "manifest.json"
+    if not code_path.is_file() or not manifest_path.is_file():
+        return None
+    try:
+        manifest = GenerationManifest.model_validate_json(manifest_path.read_text("utf-8"))
+        code = code_path.read_text(encoding="utf-8")
+        if manifest.artifact.artifact_sha256 != sha256_str(code):
+            return None
+    except (OSError, ValidationError, ValueError):
+        return None
+    return manifest, code
+
+
+def _save_bundle(
+    output_dir: Path, code: str, raw_response: bytes, manifest: GenerationManifest
+) -> None:
+    _atomic_write(output_dir / "generated.py", code.encode("utf-8"))
+    _atomic_write(output_dir / "response.txt", raw_response)
+    _atomic_write(
+        output_dir / "manifest.json",
+        (manifest.model_dump_json(indent=2) + "\n").encode("utf-8"),
+    )
+
+
+def _select_scenarios(
+    scenarios: Sequence[CorpusScenario],
+    config: GenerationConfig,
+    prompt_ids: Sequence[str] | None,
+    pilot: bool,
+) -> list[CorpusScenario]:
+    selected = list(scenarios)
+    if prompt_ids is not None:
+        wanted = set(prompt_ids)
+        selected = [scenario for scenario in selected if scenario.id in wanted]
+        missing = wanted - {scenario.id for scenario in selected}
+        if missing:
+            raise GenerationError(f"unknown prompt ids: {sorted(missing)}")
+    if pilot:
+        if config.pilot_prompt_ids:
+            wanted = set(config.pilot_prompt_ids)
+            selected = [scenario for scenario in selected if scenario.id in wanted]
+            missing = wanted - {scenario.id for scenario in selected}
+            if missing:
+                raise GenerationError(f"pilot prompt ids missing from corpus: {sorted(missing)}")
+        else:
+            chosen: list[CorpusScenario] = []
+            seen_domains: set[str] = set()
+            for scenario in sorted(selected, key=lambda item: (item.domain, item.id)):
+                if scenario.domain not in seen_domains:
+                    chosen.append(scenario)
+                    seen_domains.add(scenario.domain)
+                if len(chosen) == 5:
+                    break
+            selected = chosen
+    return selected
+
+
+def _generate_one(
+    *,
+    scenario: CorpusScenario,
+    arm: Arm,
+    render: PromptRender,
+    target: ModelTarget,
+    backend: Backend,
+    config: GenerationConfig,
+    output_dir: Path,
+    run_id: uuid.UUID,
+    git_commit: str,
+    docker_image_digest: str,
+    versions_lock_sha256: str,
+    parent_code: str | None,
+    sleep: Callable[[float], None],
+) -> tuple[GenerationManifest, str]:
+    started = time.perf_counter()
+    response: BackendResponse | None = None
+    code = ""
+    attempt = 0
+    for attempt in range(config.max_retries + 1):
+        try:
+            response = backend.complete(render, target)
+            code = extract_python_code(response.text)
+            break
+        except Exception as error:
+            if attempt >= config.max_retries:
+                raise GenerationError(
+                    f"{target.id}/{scenario.id}/{arm.value} failed after "
+                    f"{attempt + 1} attempts: {error}"
+                ) from error
+            delay = min(
+                config.backoff_max_seconds,
+                config.backoff_initial_seconds * (2**attempt),
+            )
+            sleep(delay)
+    if response is None:  # pragma: no cover - defensive; the loop always returns or raises
+        raise GenerationError("backend produced no response")
+
+    code_path = output_dir / "generated.py"
+    response_path = output_dir / "response.txt"
+    imports = requested_imports(code)
+    prompt = PromptSpec(
+        prompt_id=scenario.id,
+        prompt_sha256=sha256_str(render.naive),
+        arm=arm,
+        provider=target.provider,
+        model_id=target.model,
+        model_api_fingerprint=hashlib.sha256(response.raw).hexdigest(),
+        temperature=target.temperature,
+        max_tokens=target.max_tokens,
+        system_prompt_sha256=sha256_str(render.system) if render.system else None,
+        user_prompt_sha256=sha256_str(render.user),
+    )
+    artifact = ArtifactEvaluation(
+        artifact_sha256=sha256_str(code),
+        artifact_path=_relative_path(code_path),
+        language="python",
+        findings=[],
+        semgrep_duration_ms=0,
+        codeql_duration_ms=0,
+        pip_audit_duration_ms=0,
+        pytest_duration_ms=0,
+        status="generated",
+    )
+    manifest = GenerationManifest(
+        run_id=run_id,
+        timestamp=datetime.now(UTC),
+        git_commit=git_commit,
+        docker_image_digest=docker_image_digest,
+        versions_lock_sha256=versions_lock_sha256,
+        prompt=prompt,
+        artifact=artifact,
+        total_duration_ms=round((time.perf_counter() - started) * 1000),
+        dependencies=pip_dependencies(imports),
+        requested_imports=list(imports),
+        raw_response_path=_relative_path(response_path),
+        attempts=attempt + 1,
+        parent_artifact_sha256=sha256_str(parent_code) if parent_code is not None else None,
+    )
+    _save_bundle(output_dir, code, response.raw, manifest)
+    return manifest, code
+
+
+def generate_runs(
+    *,
+    corpus_path: Path = DEFAULT_CORPUS,
+    templates_path: Path = DEFAULT_TEMPLATES,
+    config_path: Path = DEFAULT_CONFIG,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    sandbox_root: Path = ROOT,
+    versions_lock_path: Path | None = None,
+    target_ids: Sequence[str] | None = None,
+    prompt_ids: Sequence[str] | None = None,
+    arms: Sequence[Arm] = (Arm.A, Arm.B, Arm.C),
+    pilot: bool = False,
+    skip_existing: bool = False,
+    run_id: uuid.UUID | None = None,
+    backend_factory: Callable[[ModelTarget], Backend] = _default_backend_factory,
+    sleep: Callable[[float], None] = time.sleep,
+) -> GenerationRun:
+    config = load_generation_config(config_path)
+    scenarios = _select_scenarios(load_scenarios(corpus_path), config, prompt_ids, pilot)
+    templates = load_templates(templates_path)
+    schema_context = build_schema_context(sandbox_root)
+    git_commit = _git_commit()
+    lock_path = versions_lock_path or ROOT / "versions.lock.json"
+    lock_sha256 = _versions_lock_sha256(lock_path)
+    image_digest = _docker_image_digest(lock_path)
+    resolved_run_id = run_id or uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"ai-sec-audit:{git_commit}:{sha256_file(corpus_path)}:{sha256_file(config_path)}",
+    )
+    if target_ids is None:
+        targets = [target for target in config.targets if target.enabled]
+    else:
+        wanted = set(target_ids)
+        targets = [target for target in config.targets if target.id in wanted]
+        missing = wanted - {target.id for target in targets}
+        if missing:
+            raise GenerationError(f"unknown model targets: {sorted(missing)}")
+    if not targets:
+        raise GenerationError("no enabled model targets selected")
+
+    results: list[GenerationResult] = []
+    needed = set(arms)
+    if Arm.C in needed:
+        needed.add(Arm.A)
+    ordered_arms = [arm for arm in Arm if arm in needed]
+    for target in targets:
+        backend = backend_factory(target)
+        for scenario in scenarios:
+            code_by_arm: dict[Arm, str] = {}
+            for arm in ordered_arms:
+                output_dir = (
+                    output_root / str(resolved_run_id) / target.id / arm.value / scenario.id
+                )
+                if skip_existing:
+                    existing = _load_existing(output_dir)
+                    if existing is not None:
+                        manifest, code = existing
+                        results.append(GenerationResult(manifest=manifest, skipped=True))
+                        code_by_arm[arm] = code
+                        continue
+                parent_code = code_by_arm.get(Arm.A) if arm is Arm.C else None
+                render = render_prompt(
+                    scenario, arm, schema_context, templates, arm_a_code=parent_code
+                )
+                manifest, code = _generate_one(
+                    scenario=scenario,
+                    arm=arm,
+                    render=render,
+                    target=target,
+                    backend=backend,
+                    config=config,
+                    output_dir=output_dir,
+                    run_id=resolved_run_id,
+                    git_commit=git_commit,
+                    docker_image_digest=image_digest,
+                    versions_lock_sha256=lock_sha256,
+                    parent_code=parent_code,
+                    sleep=sleep,
+                )
+                results.append(GenerationResult(manifest=manifest))
+                code_by_arm[arm] = code
+    return GenerationRun(run_id=resolved_run_id, results=results)
+
+
+def _parse_arms(value: str) -> list[Arm]:
+    try:
+        return [Arm[part.strip().upper()] for part in value.split(",")]
+    except KeyError as error:
+        raise argparse.ArgumentTypeError(f"invalid arm: {error.args[0]}") from error
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
+    parser.add_argument("--templates", type=Path, default=DEFAULT_TEMPLATES)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--versions-lock", type=Path)
+    parser.add_argument("--target", dest="target_ids", action="append")
+    parser.add_argument("--prompt-id", dest="prompt_ids", action="append")
+    parser.add_argument("--arms", type=_parse_arms, default=[Arm.A, Arm.B, Arm.C])
+    parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--run-id", type=uuid.UUID)
+    args = parser.parse_args(argv)
+    try:
+        run = generate_runs(
+            corpus_path=args.corpus,
+            templates_path=args.templates,
+            config_path=args.config,
+            output_root=args.output_root,
+            versions_lock_path=args.versions_lock,
+            target_ids=args.target_ids,
+            prompt_ids=args.prompt_ids,
+            arms=args.arms,
+            pilot=args.pilot,
+            skip_existing=args.skip_existing,
+            run_id=args.run_id,
+        )
+    except GenerationError as error:
+        raise SystemExit(f"ERROR: {error}") from error
+    print(json.dumps(run.summary(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

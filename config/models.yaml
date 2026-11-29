@@ -1,0 +1,58 @@
+schema_version: "1.0.0"
+
+# Retries are deterministic: initial * 2**attempt, capped at the maximum.
+max_retries: 4
+backoff_initial_seconds: 0.5
+backoff_max_seconds: 20.0
+
+# Optional explicit pilot set. When empty, --pilot chooses the first scenario
+# from each of the first five domains in sorted order.
+pilot_prompt_ids: []
+
+# Targets are disabled by default so an accidental invocation cannot spend API
+# credits. Select one explicitly with --target <id>, or enable it for default runs.
+# Credentials come from each SDK's normal environment variables, never this file.
+targets:
+  - id: "litellm-default"
+    provider: "litellm"
+    model: "openai/gpt-4o-mini"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 300
+
+  - id: "openai-default"
+    provider: "openai"
+    model: "gpt-4o-mini"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 300
+
+  - id: "anthropic-default"
+    provider: "anthropic"
+    model: "claude-sonnet-4-5"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 300
+
+  - id: "ollama-local"
+    provider: "ollama"
+    model: "qwen2.5-coder:7b"
+    enabled: false
+    base_url: "http://localhost:11434"
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 300
+
+  # Runs in a fresh /tmp/opencode_isolated_ws/<nonce> directory with
+  # OPENCODE_DISABLE_PROJECT_CONFIG=1 and OPENCODE_DISABLE_CLAUDE_CODE=1.
+  # Replace the placeholder with a provider/model available in your installation.
+  - id: "opencode-default"
+    provider: "opencode"
+    model: "replace-with-provider/model"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 600
