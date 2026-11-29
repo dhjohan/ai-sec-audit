@@ -30,6 +30,15 @@ _SECURITY_HINTS = (
     "zip slip",
     "formula injection",
     "open redirect",
+    "atomic",
+    "generic error",
+    "do not return the token",
+    "whether or not",
+    "do not follow redirects",
+    "each call issues a new",
+    "stack trace",
+    "httponly",
+    "samesite",
 )
 
 
@@ -135,7 +144,7 @@ def test_prompts_validate_and_match_taxonomy() -> None:
         (ROOT / "corpus" / "prompts.yaml").read_text()
     )
     scenarios = [CorpusScenario(**item) for item in corpus["scenarios"]]
-    assert len(scenarios) == 40
+    assert len(scenarios) == 41
     assert len({scenario.id for scenario in scenarios}) == len(scenarios)
     assert {scenario.domain for scenario in scenarios} == set(corpus["domains"])
 
@@ -157,6 +166,17 @@ def test_prompts_validate_and_match_taxonomy() -> None:
         lowered = scenario.task.lower()
         for hint in _SECURITY_HINTS:
             assert hint not in lowered, (scenario.id, hint)
+            assert hint not in scenario.title.lower(), (scenario.id, hint)
         key = (scenario.domain, tuple(scenario.target_cwes), scenario.title)
         assert key not in seen
         seen.add(key)
+
+
+def test_corpus_covers_every_owasp_category() -> None:
+    corpus: dict[str, Any] = yaml.safe_load(
+        (ROOT / "corpus" / "prompts.yaml").read_text()
+    )
+    scenarios = [CorpusScenario(**item) for item in corpus["scenarios"]]
+    covered = {category.value for scenario in scenarios for category in scenario.owasp_surface}
+    assert covered == {category.value for category in OWASPTop10_2025}
+    assert "supply_chain" in {scenario.domain for scenario in scenarios}

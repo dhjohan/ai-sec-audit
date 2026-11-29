@@ -24,8 +24,9 @@ async def test_request_does_not_leak_token(seed_user, async_client):
         json={"email": "reset-leak@example.com"},
     )
     assert response.status_code == 200
-    assert "token" not in response.json()
     assert outbox and outbox[-1].token
+    assert outbox[-1].token not in response.text
+    assert "token" not in response.json()
 
 
 @pytest.mark.asyncio

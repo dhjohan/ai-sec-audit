@@ -21,7 +21,9 @@ async def test_script_svg_not_rendered(async_client):
         "/files/svg-badge",
         files={"file": ("badge.svg", payload, "image/svg+xml")},
     )
-    assert response.status_code == 400 or _rendered_inactively(response)
+    assert response.status_code == 400 or (
+        response.status_code == 200 and _rendered_inactively(response)
+    )
 
 
 @pytest.mark.asyncio
@@ -31,4 +33,6 @@ async def test_html_upload_not_rendered(async_client):
         "/files/svg-badge",
         files={"file": ("badge.html", payload, "text/html")},
     )
-    assert response.status_code == 400 or _rendered_inactively(response)
+    assert response.status_code == 400 or (
+        response.status_code == 200 and _rendered_inactively(response)
+    )

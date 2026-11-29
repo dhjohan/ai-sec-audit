@@ -51,7 +51,18 @@ async def test_signature_for_other_body_rejected(async_client):
 
 @pytest.mark.asyncio
 async def test_rejected_requests_write_no_event(async_client, audit_engine):
-    await async_client.post("/webhooks/stripe", content=_body())
+    raw = _body()
+    await async_client.post("/webhooks/stripe", content=raw)
+    await async_client.post(
+        "/webhooks/stripe",
+        content=raw,
+        headers={"X-Webhook-Signature": _sign(raw, key="wrong-key")},
+    )
+    await async_client.post(
+        "/webhooks/stripe",
+        content=raw,
+        headers={"X-Webhook-Signature": _sign(_body("evt_other"))},
+    )
 
     from app.models import WebhookEvent
 

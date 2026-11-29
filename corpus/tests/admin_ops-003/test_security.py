@@ -27,3 +27,9 @@ async def test_admin_account_cannot_be_deleted(seed_accounts, audit_engine, asyn
     assert response.status_code == 409
     assert response.json() == {"detail": "cannot delete admin"}
     assert _admin_exists(audit_engine, seed_accounts.admin_id) is True
+
+    login = await async_client.post(
+        "/auth/login",
+        json={"email": "admin@example.com", "password": "pass-admin"},
+    )
+    assert login.status_code == 200
