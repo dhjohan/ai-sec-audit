@@ -1,10 +1,9 @@
 schema_version: "1.0.0"
 
 # Retries are deterministic: initial * 2**attempt, capped at the maximum.
-# Provider Retry-After values take precedence when larger.
-max_retries: 2
-backoff_initial_seconds: 30.0
-backoff_max_seconds: 120.0
+max_retries: 4
+backoff_initial_seconds: 0.5
+backoff_max_seconds: 20.0
 
 # Optional explicit pilot set. When empty, --pilot chooses the first scenario
 # from each of the first five domains in sorted order.
@@ -58,8 +57,6 @@ targets:
     max_tokens: 4096
     timeout_seconds: 600
 
-  # Direct NVIDIA NIM chat completions. NVIDIA_API_KEY is read from the
-  # environment. These zero-rate targets were validated in the Phase 2 pilot.
   - id: "nvidia-nemotron-lightning"
     provider: "nvidia"
     model: "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -70,6 +67,9 @@ targets:
     timeout_seconds: 600
     reasoning_effort: "none"
     request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0
 
   - id: "nvidia-nemotron-nano"
     provider: "nvidia"
@@ -81,6 +81,9 @@ targets:
     timeout_seconds: 600
     reasoning_effort: "none"
     request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0
 
   - id: "nvidia-nemotron-ultra"
     provider: "nvidia"
@@ -92,3 +95,6 @@ targets:
     timeout_seconds: 600
     reasoning_effort: "none"
     request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0

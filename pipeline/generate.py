@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from importlib.metadata import packages_distributions
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -69,6 +70,21 @@ class RetryableGenerationError(GenerationError):
 TRANSIENT_HTTP_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 524}
 
 
+def _retry_after_seconds(value: str | None, now: datetime | None = None) -> float | None:
+    if not value:
+        return None
+    if value.isdigit():
+        return float(value)
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    current = now or datetime.now(UTC)
+    return max(0.0, (parsed - current).total_seconds())
+
+
 class ModelTarget(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -82,6 +98,9 @@ class ModelTarget(BaseModel):
     timeout_seconds: int = Field(default=300, gt=0)
     reasoning_effort: str | None = None
     request_interval_seconds: float = Field(default=0.0, ge=0.0)
+    max_retries: int | None = Field(default=None, ge=0, le=10)
+    backoff_initial_seconds: float | None = Field(default=None, ge=0.0)
+    backoff_max_seconds: float | None = Field(default=None, ge=0.0)
 
 
 class GenerationConfig(BaseModel):
@@ -191,19 +210,21 @@ def render_prompt(
     schema_context: str,
     templates: dict[str, str],
     arm_a_code: str | None = None,
+    output_contract: str | None = None,
 ) -> PromptRender:
     naive = scenario.task.strip()
+    contract = output_contract or ""
     if arm is Arm.A:
         return PromptRender(
             naive=naive,
-            user=f"{naive}\n\n{schema_context}{OUTPUT_CONTRACT}",
+            user=f"{naive}\n\n{schema_context}{contract}",
             system=None,
         )
     if arm is Arm.B:
         preamble = templates["arm_b_secure_preamble"].strip()
         return PromptRender(
             naive=naive,
-            user=f"{preamble}\n\n{naive}\n\n{schema_context}{OUTPUT_CONTRACT}",
+            user=f"{preamble}\n\n{naive}\n\n{schema_context}{contract}",
             system=None,
         )
     if arm_a_code is None:
@@ -328,10 +349,7 @@ class DirectAPIBackend:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")[:2000]
-            retry_after = error.headers.get("Retry-After")
-            retry_after_seconds = (
-                float(retry_after) if retry_after and retry_after.isdigit() else None
-            )
+            retry_after_seconds = _retry_after_seconds(error.headers.get("Retry-After"))
             if error.code in {401, 402, 403} or error.code not in TRANSIENT_HTTP_STATUSES:
                 raise FatalGenerationError(f"nvidia fatal HTTP {error.code}: {detail}") from error
             raise RetryableGenerationError(
@@ -616,8 +634,19 @@ def _generate_one(
     started = time.perf_counter()
     response: BackendResponse | None = None
     code = ""
+    max_retries = target.max_retries if target.max_retries is not None else config.max_retries
+    backoff_initial = (
+        target.backoff_initial_seconds
+        if target.backoff_initial_seconds is not None
+        else config.backoff_initial_seconds
+    )
+    backoff_max = (
+        target.backoff_max_seconds
+        if target.backoff_max_seconds is not None
+        else config.backoff_max_seconds
+    )
     attempt = 0
-    for attempt in range(config.max_retries + 1):
+    for attempt in range(max_retries + 1):
         try:
             response = backend.complete(render, target)
             code = extract_python_code(response.text)
@@ -627,14 +656,14 @@ def _generate_one(
                 f"{target.id}/{scenario.id}/{arm.value} failed: {error}"
             ) from error
         except Exception as error:
-            if attempt >= config.max_retries:
+            if attempt >= max_retries:
                 raise GenerationError(
                     f"{target.id}/{scenario.id}/{arm.value} failed after "
                     f"{attempt + 1} attempts: {error}"
                 ) from error
             delay = min(
-                config.backoff_max_seconds,
-                config.backoff_initial_seconds * (2**attempt),
+                backoff_max,
+                backoff_initial * (2**attempt),
             )
             if (
                 isinstance(error, RetryableGenerationError)
@@ -752,7 +781,12 @@ def generate_runs(
                         continue
                 parent_code = code_by_arm.get(Arm.A) if arm is Arm.C else None
                 render = render_prompt(
-                    scenario, arm, schema_context, templates, arm_a_code=parent_code
+                    scenario,
+                    arm,
+                    schema_context,
+                    templates,
+                    arm_a_code=parent_code,
+                    output_contract=OUTPUT_CONTRACT if target.provider == "nvidia" else None,
                 )
                 manifest, code = _generate_one(
                     scenario=scenario,
