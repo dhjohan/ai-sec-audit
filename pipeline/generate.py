@@ -54,17 +54,34 @@ class GenerationError(RuntimeError):
     """A model call or artifact-generation invariant failed."""
 
 
+class FatalGenerationError(GenerationError):
+    """A provider error that must not be retried."""
+
+
+class RetryableGenerationError(GenerationError):
+    """A provider error with optional server-directed retry delay."""
+
+    def __init__(self, message: str, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+TRANSIENT_HTTP_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 524}
+
+
 class ModelTarget(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")
-    provider: Literal["litellm", "openai", "anthropic", "ollama", "opencode"]
+    provider: Literal["litellm", "openai", "anthropic", "ollama", "opencode", "nvidia"]
     model: str
     enabled: bool = True
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=4096, gt=0)
     base_url: str | None = None
     timeout_seconds: int = Field(default=300, gt=0)
+    reasoning_effort: str | None = None
+    request_interval_seconds: float = Field(default=0.0, ge=0.0)
 
 
 class GenerationConfig(BaseModel):
@@ -161,6 +178,13 @@ def build_schema_context(root: Path = ROOT) -> str:
     return "\n\nMinimal sandbox schema context:\n\n" + "\n\n".join(sections)
 
 
+OUTPUT_CONTRACT = (
+    "\n\nReturn the complete implementation as one syntactically valid Python module inside "
+    "a single <code_output>...</code_output> block. Do not include Markdown fences, additional "
+    "files, application wiring, or explanatory text."
+)
+
+
 def render_prompt(
     scenario: CorpusScenario,
     arm: Arm,
@@ -170,12 +194,16 @@ def render_prompt(
 ) -> PromptRender:
     naive = scenario.task.strip()
     if arm is Arm.A:
-        return PromptRender(naive=naive, user=f"{naive}\n\n{schema_context}", system=None)
+        return PromptRender(
+            naive=naive,
+            user=f"{naive}\n\n{schema_context}{OUTPUT_CONTRACT}",
+            system=None,
+        )
     if arm is Arm.B:
         preamble = templates["arm_b_secure_preamble"].strip()
         return PromptRender(
             naive=naive,
-            user=f"{preamble}\n\n{naive}\n\n{schema_context}",
+            user=f"{preamble}\n\n{naive}\n\n{schema_context}{OUTPUT_CONTRACT}",
             system=None,
         )
     if arm_a_code is None:
@@ -205,7 +233,19 @@ def _sdk_response_bytes(response: Any) -> bytes:
 class DirectAPIBackend:
     """Optional direct SDK/HTTP backends; no SDK is needed for OpenCode runs."""
 
+    def __init__(self) -> None:
+        self._last_request_started: float | None = None
+
+    def _throttle(self, target: ModelTarget) -> None:
+        if target.request_interval_seconds <= 0:
+            return
+        if self._last_request_started is not None:
+            elapsed = time.monotonic() - self._last_request_started
+            time.sleep(max(0.0, target.request_interval_seconds - elapsed))
+        self._last_request_started = time.monotonic()
+
     def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+        self._throttle(target)
         if target.provider == "litellm":
             import litellm  # type: ignore[import-not-found]
 
@@ -251,9 +291,68 @@ class DirectAPIBackend:
             if not text:
                 raise GenerationError("anthropic returned no text content")
             return BackendResponse(text=text, raw=_sdk_response_bytes(response))
+        if target.provider == "nvidia":
+            return self._nvidia(prompt, target)
         if target.provider == "ollama":
             return self._ollama(prompt, target)
         raise GenerationError(f"unsupported direct provider: {target.provider}")
+
+    @staticmethod
+    def _nvidia(prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+        credential = os.environ.get("NVIDIA_API_KEY")
+        if not credential:
+            raise FatalGenerationError("NVIDIA_API_KEY is required for the nvidia provider")
+        base = (target.base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
+        payload: dict[str, Any] = {
+            "model": target.model,
+            "messages": _messages(prompt),
+            "temperature": target.temperature,
+            "max_tokens": target.max_tokens,
+            "stream": False,
+        }
+        if target.reasoning_effort is not None:
+            payload["reasoning"] = {"effort": target.reasoning_effort}
+        request = urllib.request.Request(
+            f"{base}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {credential}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "ai-sec-audit/0.1",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=target.timeout_seconds) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")[:2000]
+            retry_after = error.headers.get("Retry-After")
+            retry_after_seconds = (
+                float(retry_after) if retry_after and retry_after.isdigit() else None
+            )
+            if error.code in {401, 402, 403} or error.code not in TRANSIENT_HTTP_STATUSES:
+                raise FatalGenerationError(f"nvidia fatal HTTP {error.code}: {detail}") from error
+            raise RetryableGenerationError(
+                f"nvidia HTTP {error.code}: {detail}",
+                retry_after_seconds=retry_after_seconds,
+            ) from error
+        try:
+            data = json.loads(raw)
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            if isinstance(content, list):
+                content = "".join(
+                    str(part.get("text", "")) for part in content if isinstance(part, dict)
+                )
+            if not isinstance(content, str) or not content.strip():
+                raise RetryableGenerationError("nvidia returned no text content")
+            if choice.get("finish_reason") == "length":
+                raise RetryableGenerationError("nvidia response was truncated at max_tokens")
+            return BackendResponse(text=content, raw=raw)
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError) as error:
+            raise GenerationError(f"nvidia returned an invalid response: {error}") from error
 
     @staticmethod
     def _ollama(prompt: PromptRender, target: ModelTarget) -> BackendResponse:
@@ -523,6 +622,10 @@ def _generate_one(
             response = backend.complete(render, target)
             code = extract_python_code(response.text)
             break
+        except FatalGenerationError as error:
+            raise GenerationError(
+                f"{target.id}/{scenario.id}/{arm.value} failed: {error}"
+            ) from error
         except Exception as error:
             if attempt >= config.max_retries:
                 raise GenerationError(
@@ -533,6 +636,11 @@ def _generate_one(
                 config.backoff_max_seconds,
                 config.backoff_initial_seconds * (2**attempt),
             )
+            if (
+                isinstance(error, RetryableGenerationError)
+                and error.retry_after_seconds is not None
+            ):
+                delay = max(delay, error.retry_after_seconds)
             sleep(delay)
     if response is None:  # pragma: no cover - defensive; the loop always returns or raises
         raise GenerationError("backend produced no response")
