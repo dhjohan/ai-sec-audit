@@ -77,7 +77,7 @@ def test_finding_is_frozen() -> None:
         message="m",
     )
     with pytest.raises(ValidationError):
-        finding.rule_id = "mutated"  # type: ignore[misc]
+        finding.rule_id = "mutated"
 
 
 def test_prompt_spec_roundtrip() -> None:

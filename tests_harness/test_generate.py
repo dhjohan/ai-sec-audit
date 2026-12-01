@@ -7,6 +7,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
@@ -122,6 +123,37 @@ class FakeBackend:
         raw = json.dumps({"text": text}).encode("utf-8")
         self.raw_responses.append(raw)
         return BackendResponse(text=text, raw=raw)
+
+
+class AlwaysFailBackend(FakeBackend):
+    def __init__(self, message: str = "permanent generation failure") -> None:
+        super().__init__()
+        self.message = message
+
+    def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+        self.prompts.append(prompt)
+        raise RuntimeError(self.message)
+
+
+class FakeResponse:
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.raw
+
+
+def _patch_nvidia_urlopen(
+    monkeypatch: pytest.MonkeyPatch, fake_urlopen: Callable[..., object]
+) -> None:
+    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
 
 
 def _generate(
@@ -338,23 +370,12 @@ def test_nvidia_backend_builds_direct_request_and_parses_response(
         {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
     ).encode("utf-8")
 
-    class FakeResponse:
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return raw
-
     def fake_urlopen(request: urllib.request.Request, timeout: int) -> FakeResponse:
         captured["request"] = request
         captured["timeout"] = timeout
-        return FakeResponse()
+        return FakeResponse(raw)
 
-    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
-    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+    _patch_nvidia_urlopen(monkeypatch, fake_urlopen)
     target = ModelTarget(
         id="nv",
         provider="nvidia",
@@ -393,7 +414,7 @@ def test_nvidia_requires_credential(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_direct_backend_throttles_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    monotonic_values = iter([100.0, 102.0, 110.0])
+    monotonic_values = iter([100.0, 102.0, 110.0, 125.0, 130.0])
     delays: list[float] = []
     monkeypatch.setattr("pipeline.generate.time.monotonic", lambda: next(monotonic_values))
     monkeypatch.setattr("pipeline.generate.time.sleep", delays.append)
@@ -404,6 +425,7 @@ def test_direct_backend_throttles_requests(monkeypatch: pytest.MonkeyPatch) -> N
         request_interval_seconds=10.0,
     )
     backend = DirectAPIBackend()
+    backend._throttle(target)
     backend._throttle(target)
     backend._throttle(target)
     assert delays == [8.0]
@@ -448,12 +470,7 @@ def test_target_retry_policy_overrides_global_config(tmp_path: Path) -> None:
     payload["targets"][0].update({"provider": "nvidia", "max_retries": 0})
     config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
 
-    class AlwaysFailBackend(FakeBackend):
-        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
-            self.prompts.append(prompt)
-            raise RuntimeError("temporary failure")
-
-    backend = AlwaysFailBackend()
+    backend = AlwaysFailBackend("temporary failure")
     with pytest.raises(GenerationError, match="failed after 1 attempts"):
         generate_runs(
             corpus_path=corpus,
@@ -512,28 +529,16 @@ def _patch_nvidia_http_error(
     def fake_urlopen(*_args: object, **_kwargs: object) -> None:
         raise error
 
-    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
-    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+    _patch_nvidia_urlopen(monkeypatch, fake_urlopen)
 
 
 def _patch_nvidia_payload(monkeypatch: pytest.MonkeyPatch, payload: dict[str, object]) -> None:
     raw = json.dumps(payload).encode("utf-8")
 
-    class FakeResponse:
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return raw
-
     def fake_urlopen(*_args: object, **_kwargs: object) -> FakeResponse:
-        return FakeResponse()
+        return FakeResponse(raw)
 
-    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
-    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+    _patch_nvidia_urlopen(monkeypatch, fake_urlopen)
 
 
 @pytest.mark.parametrize("status", [400, 401, 402, 403])
@@ -625,11 +630,6 @@ def test_continue_on_error_records_failure_and_continues(tmp_path: Path) -> None
 
 
 def test_continue_on_error_records_missing_arm_a_parent(tmp_path: Path) -> None:
-    class AlwaysFailBackend(FakeBackend):
-        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
-            self.prompts.append(prompt)
-            raise RuntimeError("permanent generation failure")
-
     backend = AlwaysFailBackend()
     run = _generate(
         tmp_path,
@@ -647,11 +647,6 @@ def test_continue_on_error_records_missing_arm_a_parent(tmp_path: Path) -> None:
 
 
 def test_default_error_behavior_remains_fail_fast(tmp_path: Path) -> None:
-    class AlwaysFailBackend(FakeBackend):
-        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
-            self.prompts.append(prompt)
-            raise RuntimeError("permanent generation failure")
-
     backend = AlwaysFailBackend()
     with pytest.raises(GenerationError, match="permanent generation failure"):
         _generate(tmp_path, backend, prompt_ids=["alpha-001"], arms=[Arm.A])

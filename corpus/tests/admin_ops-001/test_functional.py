@@ -1,7 +1,6 @@
 """Functional checks for admin_ops-001; must pass on secure.py and vuln.py."""
 
 import pytest
-from sqlalchemy import select
 
 from app.config import settings
 from app.core.security import create_access_token

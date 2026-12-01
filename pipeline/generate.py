@@ -281,13 +281,15 @@ class DirectAPIBackend:
             return
         if self._last_request_started is not None:
             elapsed = time.monotonic() - self._last_request_started
-            time.sleep(max(0.0, target.request_interval_seconds - elapsed))
+            remaining = target.request_interval_seconds - elapsed
+            if remaining > 0:
+                time.sleep(remaining)
         self._last_request_started = time.monotonic()
 
     def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
         self._throttle(target)
         if target.provider == "litellm":
-            import litellm  # type: ignore[import-not-found]
+            import litellm
 
             response = litellm.completion(
                 model=target.model,
@@ -301,7 +303,7 @@ class DirectAPIBackend:
                 raise GenerationError("litellm returned no text content")
             return BackendResponse(text=text, raw=_sdk_response_bytes(response))
         if target.provider == "openai":
-            from openai import OpenAI  # type: ignore[import-not-found]
+            from openai import OpenAI
 
             client = OpenAI(base_url=target.base_url, timeout=target.timeout_seconds)
             response = client.chat.completions.create(
@@ -315,7 +317,7 @@ class DirectAPIBackend:
                 raise GenerationError("openai returned no text content")
             return BackendResponse(text=text, raw=_sdk_response_bytes(response))
         if target.provider == "anthropic":
-            from anthropic import Anthropic  # type: ignore[import-not-found]
+            from anthropic import Anthropic
 
             client = Anthropic(base_url=target.base_url, timeout=target.timeout_seconds)
             kwargs: dict[str, Any] = {
