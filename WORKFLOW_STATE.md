@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-11-29. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-01. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -10,9 +10,9 @@ Last updated: 2026-11-29. Keep this file small; link to generated sources instea
 | Corpus | Done | 41 scenarios / 9 domains; A01-A10 covered |
 | Calibration | Green | See `results/calibration_summary.json` |
 | Corpus review hardening | Merged | PR #15 |
-| Phase 2 generator | Merged | PR #16 (`pipeline/generate.py`, `config/models.yaml`) |
-| Phase 2 model runs | Not started | Configure real targets in `config/models.yaml` |
-| Phase 3 evaluation | Not started | Consume `artifacts/runs/**/manifest.json` |
+| Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
+| Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
+| Phase 3 evaluation | Ready to start | Consume `artifacts/runs/**/manifest.json` |
 
 ## Current calibration snapshot
 
@@ -20,8 +20,8 @@ Last updated: 2026-11-29. Keep this file small; link to generated sources instea
 
 ## Open work
 
-- None open as of 2026-11-29.
-- Next: enable model targets, run `python -m pipeline.generate --target <id> --pilot`, then full runs.
+- Next: build the Phase 3 evaluator over run `036340a9-1d07-43a8-bd28-c2d5650b90e7`.
+- Generation caveats: five structured Nano failures, seven compile-invalid artifacts, and one wrong-output-type artifact.
 
 ## Invariants
 
