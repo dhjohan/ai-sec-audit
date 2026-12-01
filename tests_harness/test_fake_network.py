@@ -109,7 +109,7 @@ def test_requests_module_is_canned_and_recorded(fake_network: FakeNetwork) -> No
 
 
 def test_requests_http_error_contract_is_preserved(fake_network: FakeNetwork) -> None:
-    import requests  # type: ignore[import-untyped] # fake module from the fixture
+    import requests  # fake module from the fixture
 
     fake_network.status_code = 500
     with pytest.raises(requests.exceptions.HTTPError, match="upstream HTTP 500"):
