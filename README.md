@@ -48,8 +48,10 @@ cd sandbox_template && python -m pytest -q
 python -m pipeline.calibrate --output results/calibration_summary.json --history results/calibration_history.jsonl
 
 # Generate Phase 2 artifacts for one configured target
-python -m pipeline.generate --target openai-default --pilot
+python -m pipeline.generate --target nvidia-nemotron-lightning --pilot
 ```
+
+Direct NVIDIA NIM targets read `NVIDIA_API_KEY` from the environment. Use `--continue-on-error` to record persistent per-artifact failures in the run summary instead of aborting the target.
 
 ## Arms and artifacts
 

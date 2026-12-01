@@ -8,7 +8,7 @@
 - Always run the configured Ruff/mypy checks and relevant pytest tests after editing Python files.
 - Never add comments to code or configuration files. Docstrings used as API documentation are allowed; do not remove existing comments solely to satisfy this rule.
 - Keep docs single-audience: `README.md` is public-facing, `AGENTS.md` is the agent contract, `WORKFLOW_STATE.md` is a small dated status dashboard. Update all three when structure or workflow changes.
-- `config/models.yaml` must never contain credentials; provider SDKs read keys from the environment.
+- `config/models.yaml` must never contain credentials; provider SDKs and direct HTTP backends read keys from the environment.
 
 ## Agent Operating Contract (Nemotron 3 Ultra Profile)
 

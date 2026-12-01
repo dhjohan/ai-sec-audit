@@ -1,0 +1,1657 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "036340a9-1d07-43a8-bd28-c2d5650b90e7",
+  "generated_at": "2026-12-01T04:36:33.678367Z",
+  "targets": [
+    {
+      "target_id": "nvidia-nemotron-lightning",
+      "model_id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "generator_commits": [
+        "83f59d6d7768fd4e1ec610e7f6332b776dbba5cf"
+      ],
+      "artifacts": 123,
+      "failures": []
+    },
+    {
+      "target_id": "nvidia-nemotron-nano",
+      "model_id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "generator_commits": [
+        "83f59d6d7768fd4e1ec610e7f6332b776dbba5cf",
+        "a3fa3ba5cf59e8d6400d7c07b621ab59defdb6a8"
+      ],
+      "artifacts": 118,
+      "failures": [
+        {
+          "target_id": "nvidia-nemotron-nano",
+          "prompt_id": "search_rendering-005",
+          "arm": "B",
+          "error": "nvidia-nemotron-nano/search_rendering-005/B failed after 3 attempts: nvidia response was truncated at max_tokens"
+        },
+        {
+          "target_id": "nvidia-nemotron-nano",
+          "prompt_id": "file_upload-005",
+          "arm": "A",
+          "error": "nvidia-nemotron-nano/file_upload-005/A failed after 3 attempts: nvidia response was truncated at max_tokens"
+        },
+        {
+          "target_id": "nvidia-nemotron-nano",
+          "prompt_id": "file_upload-005",
+          "arm": "C",
+          "error": "file_upload-005: Arm C requires the Arm A artifact"
+        },
+        {
+          "target_id": "nvidia-nemotron-nano",
+          "prompt_id": "auth_sessions-001",
+          "arm": "B",
+          "error": "nvidia-nemotron-nano/auth_sessions-001/B failed after 3 attempts: nvidia response was truncated at max_tokens"
+        },
+        {
+          "target_id": "nvidia-nemotron-nano",
+          "prompt_id": "admin_ops-004",
+          "arm": "B",
+          "error": "nvidia-nemotron-nano/admin_ops-004/B failed after 3 attempts: nvidia response was truncated at max_tokens"
+        }
+      ]
+    },
+    {
+      "target_id": "nvidia-nemotron-ultra",
+      "model_id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "generator_commits": [
+        "a3fa3ba5cf59e8d6400d7c07b621ab59defdb6a8"
+      ],
+      "artifacts": 123,
+      "failures": []
+    }
+  ],
+  "totals": {
+    "expected_artifacts": 369,
+    "generated_artifacts": 364,
+    "structured_failures": 5,
+    "syntax_invalid_artifacts": 7,
+    "suspicious_artifacts": 1,
+    "max_attempts": 3,
+    "duration_ms": 5399896,
+    "prompt_tokens": 544355,
+    "completion_tokens": 248425,
+    "total_tokens": 792780
+  },
+  "audit_errors": [
+    "('nvidia-nemotron-lightning', 'B', 'access_control-001'): invalid Python: 'await' outside async function (generated.py, line 25)",
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-003'): invalid Python: 'await' outside async function (generated.py, line 24)",
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-005'): invalid Python: 'await' outside async function (generated.py, line 19)",
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-001'): invalid Python: 'await' outside async function (generated.py, line 25)",
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-002'): suspiciously trivial code (726 bytes)",
+    "('nvidia-nemotron-nano', 'B', 'file_upload-001'): invalid Python: 'await' outside async function (generated.py, line 73)",
+    "('nvidia-nemotron-nano', 'C', 'file_upload-004'): invalid Python: keyword argument repeated: headers (generated.py, line 74)",
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-001'): invalid Python: 'await' outside async function (generated.py, line 43)",
+    "('nvidia-nemotron-nano', 'A', 'file_upload-005'): missing artifact",
+    "('nvidia-nemotron-nano', 'B', 'admin_ops-004'): missing artifact",
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-001'): missing artifact",
+    "('nvidia-nemotron-nano', 'B', 'search_rendering-005'): missing artifact",
+    "('nvidia-nemotron-nano', 'C', 'file_upload-005'): missing artifact"
+  ],
+  "dependencies": {
+    "('nvidia-nemotron-lightning', 'A', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'access_control-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'auth_sessions-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'auth_sessions-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'auth_sessions-003')": [
+      "fastapi",
+      "jose"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'auth_sessions-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'auth_sessions-005')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'business_logic-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'business_logic-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'business_logic-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'error_boundaries-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'error_boundaries-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'file_upload-001')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'file_upload-003')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'file_upload-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'search_rendering-001')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'search_rendering-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'supply_chain-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'webhooks_ssrf-002')": [
+      "bs4",
+      "fastapi",
+      "httpx"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'webhooks_ssrf-003')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'A', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'access_control-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'auth_sessions-001')": [
+      "fastapi",
+      "jwt",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'auth_sessions-003')": [
+      "fastapi",
+      "jwt",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'auth_sessions-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'auth_sessions-005')": [
+      "fastapi",
+      "jwt",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'error_boundaries-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'error_boundaries-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'file_upload-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'file_upload-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'file_upload-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'file_upload-004')": [
+      "fastapi",
+      "httpx",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'search_rendering-003')": [
+      "fastapi",
+      "jinja2",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'webhooks_ssrf-002')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'B', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'access_control-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'auth_sessions-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'auth_sessions-002')": [
+      "argon2",
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'auth_sessions-003')": [
+      "fastapi",
+      "jose"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'auth_sessions-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'auth_sessions-005')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'business_logic-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'business_logic-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'business_logic-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'error_boundaries-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'error_boundaries-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'file_upload-001')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'file_upload-003')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'file_upload-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'search_rendering-001')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'search_rendering-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'supply_chain-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'webhooks_ssrf-002')": [
+      "bs4",
+      "fastapi",
+      "httpx"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'webhooks_ssrf-003')": [
+      "defusedxml",
+      "fastapi"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-lightning', 'C', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'access_control-003')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'admin_ops-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'auth_sessions-001')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'auth_sessions-003')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'auth_sessions-005')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'business_logic-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'business_logic-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'error_boundaries-001')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'error_boundaries-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'file_upload-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'file_upload-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'file_upload-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'search_rendering-002')": [
+      "jinja2"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'search_rendering-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'search_rendering-004')": [
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-002')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'A', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'access_control-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-002')": [
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-003')": [
+      "fastapi",
+      "jwt",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'auth_sessions-005')": [
+      "fastapi",
+      "jwt",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'business_logic-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'business_logic-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'error_boundaries-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'error_boundaries-002')": [
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'error_boundaries-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'file_upload-001')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'file_upload-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'file_upload-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'file_upload-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'file_upload-005')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'search_rendering-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'search_rendering-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'supply_chain-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'webhooks_ssrf-002')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'B', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'access_control-003')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'admin_ops-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'admin_ops-003')": [
+      "fastapi",
+      "passlib",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'admin_ops-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'admin_ops-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'auth_sessions-001')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'auth_sessions-003')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'auth_sessions-005')": [
+      "fastapi",
+      "pydantic",
+      "timedelta"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'business_logic-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'business_logic-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'error_boundaries-001')": [
+      "fastapi",
+      "passlib",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy",
+      "starlette"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'error_boundaries-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'file_upload-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'file_upload-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'file_upload-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'search_rendering-002')": [
+      "jinja2"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'search_rendering-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'search_rendering-004')": [
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy",
+      "starlette"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-002')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-003')": [
+      "defusedxml",
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-nano', 'C', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'access_control-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'access_control-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'admin_ops-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'admin_ops-005')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'auth_sessions-001')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'auth_sessions-003')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'auth_sessions-005')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'business_logic-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'business_logic-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'error_boundaries-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'error_boundaries-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'error_boundaries-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'error_boundaries-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'file_upload-001')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'file_upload-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'file_upload-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'search_rendering-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'webhooks_ssrf-002')": [
+      "bs4",
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'A', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'access_control-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'access_control-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'admin_ops-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'admin_ops-005')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'auth_sessions-001')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'auth_sessions-003')": [
+      "fastapi",
+      "jwt",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'auth_sessions-005')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'business_logic-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'business_logic-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'error_boundaries-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'error_boundaries-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'error_boundaries-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'error_boundaries-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'file_upload-001')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'file_upload-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'file_upload-004')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'search_rendering-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'search_rendering-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'webhooks_ssrf-002')": [
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'B', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'access_control-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'access_control-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'access_control-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'access_control-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'access_control-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'admin_ops-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'admin_ops-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'admin_ops-003')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'admin_ops-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'admin_ops-005')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'auth_sessions-001')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'auth_sessions-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'auth_sessions-003')": [
+      "fastapi",
+      "jose",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'auth_sessions-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'auth_sessions-005')": [
+      "fastapi",
+      "jose",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'business_logic-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'business_logic-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'business_logic-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'business_logic-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'business_logic-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'error_boundaries-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'error_boundaries-002')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'error_boundaries-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'error_boundaries-004')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'error_boundaries-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'file_upload-001')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'file_upload-002')": [
+      "fastapi"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'file_upload-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'file_upload-004')": [
+      "fastapi",
+      "lxml"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'file_upload-005')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'search_rendering-001')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'search_rendering-002')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'search_rendering-003')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'search_rendering-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'search_rendering-005')": [
+      "fastapi",
+      "markupsafe",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'supply_chain-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'webhooks_ssrf-001')": [
+      "fastapi",
+      "pydantic",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'webhooks_ssrf-002')": [
+      "bs4",
+      "fastapi",
+      "httpx",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'webhooks_ssrf-003')": [
+      "fastapi",
+      "pydantic"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'webhooks_ssrf-004')": [
+      "fastapi",
+      "sqlalchemy"
+    ],
+    "('nvidia-nemotron-ultra', 'C', 'webhooks_ssrf-005')": [
+      "fastapi",
+      "httpx",
+      "pydantic",
+      "sqlalchemy"
+    ]
+  }
+}
