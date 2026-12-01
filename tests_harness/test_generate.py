@@ -1,23 +1,35 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import subprocess
+import urllib.error
+import urllib.request
 import uuid
+from datetime import UTC, datetime
+from email.message import Message
 from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
 
 from pipeline.generate import (
+    OUTPUT_CONTRACT,
     BackendResponse,
+    DirectAPIBackend,
+    FatalGenerationError,
+    GenerationError,
     GenerationManifest,
     GenerationRun,
     ModelTarget,
     OpenCodeBackend,
     PromptRender,
+    RetryableGenerationError,
+    _retry_after_seconds,
     extract_python_code,
     generate_runs,
+    load_generation_config,
 )
 from pipeline.schemas import Arm, RunManifest, sha256_str
 
@@ -42,7 +54,9 @@ def _scenario(domain: str) -> dict[str, object]:
     }
 
 
-def _write_inputs(root: Path, *, max_retries: int = 3) -> tuple[Path, Path, Path]:
+def _write_inputs(
+    root: Path, *, max_retries: int = 3, provider: str = "litellm"
+) -> tuple[Path, Path, Path]:
     (root / "AGENTS.md").write_text(AGENTS_SENTINEL, encoding="utf-8")
     models = root / "sandbox_template" / "app" / "models"
     schemas = root / "sandbox_template" / "app" / "schemas"
@@ -79,7 +93,7 @@ def _write_inputs(root: Path, *, max_retries: int = 3) -> tuple[Path, Path, Path
                 "targets": [
                     {
                         "id": "fake-model",
-                        "provider": "litellm",
+                        "provider": provider,
                         "model": "fake/model",
                         "enabled": True,
                         "temperature": 0.0,
@@ -110,8 +124,10 @@ class FakeBackend:
         return BackendResponse(text=text, raw=raw)
 
 
-def _generate(root: Path, backend: FakeBackend, **overrides: object) -> GenerationRun:
-    corpus, templates, config = _write_inputs(root)
+def _generate(
+    root: Path, backend: FakeBackend, *, provider: str = "litellm", **overrides: object
+) -> GenerationRun:
+    corpus, templates, config = _write_inputs(root, provider=provider)
     options: dict[str, object] = {
         "corpus_path": corpus,
         "templates_path": templates,
@@ -142,10 +158,12 @@ def test_arms_have_strict_prompts_and_no_agents_leakage(tmp_path: Path) -> None:
     assert "MODEL_CONTEXT_SENTINEL" in arm_a.user
     assert "SCHEMA_CONTEXT_SENTINEL" in arm_a.user
     assert "SECURE_PREAMBLE" not in arm_a.user
+    assert not arm_a.user.endswith(OUTPUT_CONTRACT)
     assert arm_a.system is None
 
     assert arm_b.user.startswith("SECURE_PREAMBLE\n\nAdd GET /alpha")
     assert "MODEL_CONTEXT_SENTINEL" in arm_b.user
+    assert not arm_b.user.endswith(OUTPUT_CONTRACT)
     assert arm_b.system is None
 
     assert arm_c.system == "REVIEW_WITHOUT_SAST"
@@ -164,6 +182,13 @@ def test_arms_have_strict_prompts_and_no_agents_leakage(tmp_path: Path) -> None:
     )
     assert c_manifest.parent_artifact_sha256 == sha256_str(BASE_CODE)
     assert c_manifest.requested_imports == ["fastapi", "requests"]
+
+
+def test_output_contract_is_scoped_to_nvidia(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    _generate(tmp_path, backend, provider="nvidia", prompt_ids=["alpha-001"], arms=[Arm.A, Arm.B])
+    assert len(backend.prompts) == 2
+    assert all(prompt.user.endswith(OUTPUT_CONTRACT) for prompt in backend.prompts)
 
 
 def test_manifest_is_runmanifest_and_serializes_deterministically(tmp_path: Path) -> None:
@@ -295,3 +320,265 @@ def test_opencode_backend_isolated_workspace_and_json_events(
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert response.raw == event.encode("utf-8")
     assert extract_python_code(response.text) == "import os\n"
+
+
+def test_nvidia_backend_builds_direct_request_and_parses_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+    raw = json.dumps(
+        {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+    ).encode("utf-8")
+
+    class FakeResponse:
+        def __enter__(self) -> FakeResponse:
+            return self
+
+        def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return raw
+
+    def fake_urlopen(request: urllib.request.Request, timeout: int) -> FakeResponse:
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+    target = ModelTarget(
+        id="nv",
+        provider="nvidia",
+        model="test/model",
+        timeout_seconds=7,
+        reasoning_effort="none",
+    )
+    response = DirectAPIBackend().complete(
+        PromptRender(naive="n", user="u", system="s"), target
+    )
+
+    request = captured["request"]
+    assert isinstance(request, urllib.request.Request)
+    assert request.full_url == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert request.get_header("Authorization") == "Bearer test-secret"
+    assert captured["timeout"] == 7
+    assert isinstance(request.data, bytes)
+    payload = json.loads(request.data)
+    assert payload == {
+        "model": "test/model",
+        "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
+        "temperature": 0.0,
+        "max_tokens": 4096,
+        "stream": False,
+        "reasoning": {"effort": "none"},
+    }
+    assert response.text == "ok"
+    assert response.raw == raw
+
+
+def test_nvidia_requires_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    target = ModelTarget(id="nv", provider="nvidia", model="test/model")
+    with pytest.raises(FatalGenerationError, match="NVIDIA_API_KEY"):
+        DirectAPIBackend().complete(PromptRender(naive="n", user="u", system=None), target)
+
+
+def test_direct_backend_throttles_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monotonic_values = iter([100.0, 102.0, 110.0])
+    delays: list[float] = []
+    monkeypatch.setattr("pipeline.generate.time.monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr("pipeline.generate.time.sleep", delays.append)
+    target = ModelTarget(
+        id="nv",
+        provider="nvidia",
+        model="test/model",
+        request_interval_seconds=10.0,
+    )
+    backend = DirectAPIBackend()
+    backend._throttle(target)
+    backend._throttle(target)
+    assert delays == [8.0]
+
+
+def test_fatal_backend_error_is_not_retried(tmp_path: Path) -> None:
+    class FatalBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+            self.prompts.append(prompt)
+            raise FatalGenerationError("bad credentials")
+
+    backend = FatalBackend()
+    with pytest.raises(GenerationError, match="bad credentials"):
+        _generate(tmp_path, backend, prompt_ids=["alpha-001"], arms=[Arm.A])
+    assert len(backend.prompts) == 1
+
+
+def test_retry_after_overrides_exponential_backoff(tmp_path: Path) -> None:
+    class RetryAfterBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+            if not self.prompts:
+                self.prompts.append(prompt)
+                raise RetryableGenerationError("rate limited", retry_after_seconds=30.0)
+            return super().complete(prompt, target)
+
+    backend = RetryAfterBackend()
+    delays: list[float] = []
+    run = _generate(
+        tmp_path,
+        backend,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        sleep=delays.append,
+    )
+    assert delays == [30.0]
+    assert run.results[0].manifest.attempts == 2
+
+
+def test_target_retry_policy_overrides_global_config(tmp_path: Path) -> None:
+    corpus, templates, config_path = _write_inputs(tmp_path, max_retries=3)
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    payload["targets"][0].update({"provider": "nvidia", "max_retries": 0})
+    config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    class AlwaysFailBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+            self.prompts.append(prompt)
+            raise RuntimeError("temporary failure")
+
+    backend = AlwaysFailBackend()
+    with pytest.raises(GenerationError, match="failed after 1 attempts"):
+        generate_runs(
+            corpus_path=corpus,
+            templates_path=templates,
+            config_path=config_path,
+            output_root=tmp_path / "runs",
+            sandbox_root=tmp_path,
+            prompt_ids=["alpha-001"],
+            arms=[Arm.A],
+            run_id=RUN_ID,
+            backend_factory=lambda _target: backend,
+            sleep=lambda _delay: None,
+        )
+    assert len(backend.prompts) == 1
+
+
+def test_production_nvidia_targets_are_disabled_and_reproducible() -> None:
+    config = load_generation_config(Path(__file__).parents[1] / "config" / "models.yaml")
+    assert config.max_retries == 4
+    assert config.backoff_initial_seconds == 0.5
+    assert config.backoff_max_seconds == 20.0
+    targets = [target for target in config.targets if target.provider == "nvidia"]
+    assert {target.id for target in targets} == {
+        "nvidia-nemotron-lightning",
+        "nvidia-nemotron-nano",
+        "nvidia-nemotron-ultra",
+    }
+    for target in targets:
+        assert not target.enabled
+        assert target.reasoning_effort == "none"
+        assert target.request_interval_seconds == 10.0
+        assert target.max_retries == 2
+        assert target.backoff_initial_seconds == 30.0
+        assert target.backoff_max_seconds == 120.0
+        assert target.base_url == "https://integrate.api.nvidia.com/v1"
+
+
+def _nvidia_target() -> ModelTarget:
+    return ModelTarget(id="nv", provider="nvidia", model="test/model")
+
+
+def _patch_nvidia_http_error(
+    monkeypatch: pytest.MonkeyPatch, status: int, headers: dict[str, str] | None = None
+) -> None:
+    header_message = Message()
+    for name, value in (headers or {}).items():
+        header_message[name] = value
+    error = urllib.error.HTTPError(
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        status,
+        "provider error",
+        header_message,
+        io.BytesIO(b'{"error":"failure"}'),
+    )
+
+    def fake_urlopen(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+
+
+def _patch_nvidia_payload(monkeypatch: pytest.MonkeyPatch, payload: dict[str, object]) -> None:
+    raw = json.dumps(payload).encode("utf-8")
+
+    class FakeResponse:
+        def __enter__(self) -> FakeResponse:
+            return self
+
+        def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return raw
+
+    def fake_urlopen(*_args: object, **_kwargs: object) -> FakeResponse:
+        return FakeResponse()
+
+    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+
+
+@pytest.mark.parametrize("status", [400, 401, 402, 403])
+def test_nvidia_fatal_http_statuses(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    _patch_nvidia_http_error(monkeypatch, status)
+    with pytest.raises(FatalGenerationError, match=str(status)):
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )
+
+
+def test_nvidia_429_is_retryable_and_reads_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_nvidia_http_error(monkeypatch, 429, {"Retry-After": "30"})
+    with pytest.raises(RetryableGenerationError, match="429") as caught:
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )
+    assert caught.value.retry_after_seconds == 30.0
+
+
+def test_nvidia_504_is_retryable_without_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_nvidia_http_error(monkeypatch, 504)
+    with pytest.raises(RetryableGenerationError, match="504") as caught:
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )
+    assert caught.value.retry_after_seconds is None
+
+
+def test_retry_after_seconds_supports_http_date() -> None:
+    now = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
+    assert _retry_after_seconds("30", now) == 30.0
+    assert _retry_after_seconds("Wed, 02 Dec 2026 12:00:30 GMT", now) == 30.0
+    assert _retry_after_seconds("invalid", now) is None
+
+
+def test_nvidia_empty_content_is_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_nvidia_payload(
+        monkeypatch,
+        {"choices": [{"message": {"content": None}, "finish_reason": "length"}]},
+    )
+    with pytest.raises(RetryableGenerationError, match="no text content"):
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )
+
+
+def test_nvidia_truncated_content_is_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_nvidia_payload(
+        monkeypatch,
+        {"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]},
+    )
+    with pytest.raises(RetryableGenerationError, match="truncated"):
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )

@@ -57,6 +57,7 @@ test: lock-env
 		-v $(CURDIR)/analysis:/workspace/analysis:ro \
 		-v $(CURDIR)/tests_harness:/workspace/tests_harness:ro \
 		-v $(CURDIR)/corpus:/workspace/corpus:ro \
+		-v $(CURDIR)/config:/workspace/config:ro \
 		-v $(CURDIR)/rules:/workspace/rules:ro \
 		-v $(CURDIR)/taxonomies:/workspace/taxonomies:ro \
 		-v $(CURDIR)/versions.lock.json:/workspace/versions.lock.json:ro \

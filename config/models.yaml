@@ -56,3 +56,45 @@ targets:
     temperature: 0.0
     max_tokens: 4096
     timeout_seconds: 600
+
+  - id: "nvidia-nemotron-lightning"
+    provider: "nvidia"
+    model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 600
+    reasoning_effort: "none"
+    request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0
+
+  - id: "nvidia-nemotron-nano"
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 600
+    reasoning_effort: "none"
+    request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0
+
+  - id: "nvidia-nemotron-ultra"
+    provider: "nvidia"
+    model: "nvidia/nemotron-3-ultra-550b-a55b"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    enabled: false
+    temperature: 0.0
+    max_tokens: 4096
+    timeout_seconds: 600
+    reasoning_effort: "none"
+    request_interval_seconds: 10.0
+    max_retries: 2
+    backoff_initial_seconds: 30.0
+    backoff_max_seconds: 120.0
