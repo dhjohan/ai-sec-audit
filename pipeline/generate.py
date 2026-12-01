@@ -504,7 +504,7 @@ def extract_python_code(text: str) -> str:
         if not cleaned:
             continue
         try:
-            ast.parse(cleaned)
+            compile(cleaned, "<candidate>", "exec")
         except SyntaxError:
             continue
         valid.append(cleaned + "\n")
