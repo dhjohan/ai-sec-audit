@@ -282,6 +282,14 @@ def test_extract_python_code_prefers_valid_code_output() -> None:
     assert extract_python_code(response) == "import os\n\nprint(os.name)\n"
 
 
+def test_extract_python_code_rejects_compile_level_syntax_errors() -> None:
+    response = (
+        "```python\ndef get_order():\n    await db.execute(stmt)\n```\n"
+        "<code_output>\nimport os\n</code_output>"
+    )
+    assert extract_python_code(response) == "import os\n"
+
+
 def test_opencode_backend_isolated_workspace_and_json_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
