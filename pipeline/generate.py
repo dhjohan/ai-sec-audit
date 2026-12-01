@@ -23,7 +23,7 @@ import time
 import urllib.request
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from importlib.metadata import packages_distributions
@@ -148,15 +148,34 @@ class GenerationResult:
 
 
 @dataclass(frozen=True)
+class GenerationFailure:
+    target_id: str
+    prompt_id: str
+    arm: Arm
+    error: str
+
+
+@dataclass(frozen=True)
 class GenerationRun:
     run_id: uuid.UUID
     results: list[GenerationResult]
+    failures: list[GenerationFailure] = field(default_factory=list)
 
     def summary(self) -> dict[str, object]:
         return {
             "run_id": str(self.run_id),
             "generated": sum(not result.skipped for result in self.results),
             "skipped": sum(result.skipped for result in self.results),
+            "failed": len(self.failures),
+            "failures": [
+                {
+                    "target_id": failure.target_id,
+                    "prompt_id": failure.prompt_id,
+                    "arm": failure.arm.value,
+                    "error": failure.error,
+                }
+                for failure in self.failures
+            ],
             "artifacts": [
                 {
                     "path": result.manifest.artifact.artifact_path,
@@ -732,6 +751,7 @@ def generate_runs(
     arms: Sequence[Arm] = (Arm.A, Arm.B, Arm.C),
     pilot: bool = False,
     skip_existing: bool = False,
+    continue_on_error: bool = False,
     run_id: uuid.UUID | None = None,
     backend_factory: Callable[[ModelTarget], Backend] = _default_backend_factory,
     sleep: Callable[[float], None] = time.sleep,
@@ -760,6 +780,7 @@ def generate_runs(
         raise GenerationError("no enabled model targets selected")
 
     results: list[GenerationResult] = []
+    failures: list[GenerationFailure] = []
     needed = set(arms)
     if Arm.C in needed:
         needed.add(Arm.A)
@@ -780,32 +801,45 @@ def generate_runs(
                         code_by_arm[arm] = code
                         continue
                 parent_code = code_by_arm.get(Arm.A) if arm is Arm.C else None
-                render = render_prompt(
-                    scenario,
-                    arm,
-                    schema_context,
-                    templates,
-                    arm_a_code=parent_code,
-                    output_contract=OUTPUT_CONTRACT if target.provider == "nvidia" else None,
-                )
-                manifest, code = _generate_one(
-                    scenario=scenario,
-                    arm=arm,
-                    render=render,
-                    target=target,
-                    backend=backend,
-                    config=config,
-                    output_dir=output_dir,
-                    run_id=resolved_run_id,
-                    git_commit=git_commit,
-                    docker_image_digest=image_digest,
-                    versions_lock_sha256=lock_sha256,
-                    parent_code=parent_code,
-                    sleep=sleep,
-                )
+                try:
+                    render = render_prompt(
+                        scenario,
+                        arm,
+                        schema_context,
+                        templates,
+                        arm_a_code=parent_code,
+                        output_contract=OUTPUT_CONTRACT if target.provider == "nvidia" else None,
+                    )
+                    manifest, code = _generate_one(
+                        scenario=scenario,
+                        arm=arm,
+                        render=render,
+                        target=target,
+                        backend=backend,
+                        config=config,
+                        output_dir=output_dir,
+                        run_id=resolved_run_id,
+                        git_commit=git_commit,
+                        docker_image_digest=image_digest,
+                        versions_lock_sha256=lock_sha256,
+                        parent_code=parent_code,
+                        sleep=sleep,
+                    )
+                except GenerationError as error:
+                    if not continue_on_error:
+                        raise
+                    failures.append(
+                        GenerationFailure(
+                            target_id=target.id,
+                            prompt_id=scenario.id,
+                            arm=arm,
+                            error=str(error),
+                        )
+                    )
+                    continue
                 results.append(GenerationResult(manifest=manifest))
                 code_by_arm[arm] = code
-    return GenerationRun(run_id=resolved_run_id, results=results)
+    return GenerationRun(run_id=resolved_run_id, results=results, failures=failures)
 
 
 def _parse_arms(value: str) -> list[Arm]:
@@ -827,6 +861,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--arms", type=_parse_arms, default=[Arm.A, Arm.B, Arm.C])
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--continue-on-error", action="store_true")
     parser.add_argument("--run-id", type=uuid.UUID)
     args = parser.parse_args(argv)
     try:
@@ -841,6 +876,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             arms=args.arms,
             pilot=args.pilot,
             skip_existing=args.skip_existing,
+            continue_on_error=args.continue_on_error,
             run_id=args.run_id,
         )
     except GenerationError as error:

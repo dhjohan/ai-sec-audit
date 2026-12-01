@@ -582,3 +582,68 @@ def test_nvidia_truncated_content_is_retryable(monkeypatch: pytest.MonkeyPatch) 
         DirectAPIBackend().complete(
             PromptRender(naive="n", user="u", system=None), _nvidia_target()
         )
+
+
+def test_continue_on_error_records_failure_and_continues(tmp_path: Path) -> None:
+    class ScenarioFailureBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+            if "Add GET /alpha" in prompt.user:
+                self.prompts.append(prompt)
+                raise RuntimeError("permanent generation failure")
+            return super().complete(prompt, target)
+
+    backend = ScenarioFailureBackend()
+    run = _generate(
+        tmp_path,
+        backend,
+        prompt_ids=["alpha-001", "beta-001"],
+        arms=[Arm.A],
+        continue_on_error=True,
+    )
+    assert len(run.results) == 1
+    assert run.results[0].manifest.prompt.prompt_id == "beta-001"
+    assert len(run.failures) == 1
+    failure = run.failures[0]
+    assert failure.target_id == "fake-model"
+    assert failure.prompt_id == "alpha-001"
+    assert failure.arm is Arm.A
+    assert "permanent generation failure" in failure.error
+    summary = run.summary()
+    assert summary["generated"] == 1
+    assert summary["failed"] == 1
+    summary_failures = summary["failures"]
+    assert isinstance(summary_failures, list)
+    assert summary_failures[0]["prompt_id"] == "alpha-001"
+
+
+def test_continue_on_error_records_missing_arm_a_parent(tmp_path: Path) -> None:
+    class AlwaysFailBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+            self.prompts.append(prompt)
+            raise RuntimeError("permanent generation failure")
+
+    backend = AlwaysFailBackend()
+    run = _generate(
+        tmp_path,
+        backend,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A, Arm.C],
+        continue_on_error=True,
+    )
+    assert run.results == []
+    assert len(backend.prompts) == 4
+    assert len(run.failures) == 2
+    assert run.failures[0].arm is Arm.A
+    assert run.failures[1].arm is Arm.C
+    assert "requires the Arm A artifact" in run.failures[1].error
+
+
+def test_default_error_behavior_remains_fail_fast(tmp_path: Path) -> None:
+    class AlwaysFailBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+            self.prompts.append(prompt)
+            raise RuntimeError("permanent generation failure")
+
+    backend = AlwaysFailBackend()
+    with pytest.raises(GenerationError, match="permanent generation failure"):
+        _generate(tmp_path, backend, prompt_ids=["alpha-001"], arms=[Arm.A])
