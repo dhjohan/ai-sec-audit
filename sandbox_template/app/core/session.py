@@ -34,7 +34,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise credentials_error
     try:
         payload = decode_access_token(token)
-        user_id = int(payload["sub"])
+        user_id = int(str(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError):
         raise credentials_error from None
     user = db.get(User, user_id)
