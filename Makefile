@@ -172,81 +172,72 @@ sandbox-logs:
 EVAL_IMAGE := ai-sec-eval:latest
 EVAL_RUN_ID ?= 036340a9-1d07-43a8-bd28-c2d5650b90e7
 EVAL_RULES_DIR := /opt/semgrep-rules
-EVAL_OUTPUT_ROOT := /workspace/results/evaluation
-EVAL_SUMMARY_PATH := /workspace/results/evaluation_summary.json
-EVAL_SMOKE_ARTIFACTS_ROOT := /workspace/tmp/eval-smoke
-EVAL_SMOKE_SUMMARY_PATH := /workspace/results/evaluation_summary_smoke.json
+EVAL_CONTAINER_EVAL := phase3-eval
+EVAL_CONTAINER_SMOKE := phase3-eval-smoke
 
 eval: build-eval-image
 	@mkdir -p $(CURDIR)/tmp $(CURDIR)/results
-	docker run --rm \
+	docker run --name $(EVAL_CONTAINER_EVAL) \
 		--read-only \
-		--tmpfs /tmp:rw,size=64m \
-		--tmpfs /workspace/results:rw,size=256m \
-		--tmpfs /workspace/tmp:rw,size=256m \
-		--tmpfs /workspace/sandbox_template/app:rw,size=64m \
+		--tmpfs /tmp:rw,size=512m \
 		--cap-drop=ALL \
 		--memory=4g \
 		--cpus=2 \
 		--workdir /workspace \
 		-v $(CURDIR):/workspace:ro \
-		-v $(CURDIR)/results:/host-results:rw \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
-		mkdir -p /tmp/codeql-cache /workspace/results /tmp/app-src; \
-		cp -R /workspace/sandbox_template/app /tmp/app-src/app; \
-		cp -R /tmp/app-src/app/. /workspace/sandbox_template/app/; \
+		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/repo; \
+		cp -R /workspace/pipeline /workspace/corpus /workspace/sandbox_template /workspace/taxonomies /tmp/repo/; \
+		cd /tmp/repo; \
 		PYTHONDONTWRITEBYTECODE=1 python -m pipeline.evaluate \
 		--run-id $(EVAL_RUN_ID) \
 		--artifacts-root /workspace/artifacts/runs \
-		--corpus-root /workspace/corpus \
-		--sandbox-root /workspace/sandbox_template \
+		--corpus-root /tmp/repo/corpus \
+		--sandbox-root /tmp/repo/sandbox_template \
 		--rules-dir $(EVAL_RULES_DIR) \
-		--output-root $(EVAL_OUTPUT_ROOT) \
-		--work-dir /workspace/tmp/eval-work \
-		--summary-path $(EVAL_SUMMARY_PATH) \
+		--output-root /tmp/eval-results/evaluation \
+		--work-dir /tmp/eval-work \
+		--summary-path /tmp/eval-results/evaluation_summary.json \
 		--stages dynamic,semgrep,sca,codeql \
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800 \
-		--pip-audit-timeout-seconds 300; \
-		mkdir -p /host-results; \
-		cp -R /workspace/results/. /host-results/'
+		--pip-audit-timeout-seconds 300'
+	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/. $(CURDIR)/results/
+	docker rm $(EVAL_CONTAINER_EVAL)
 
 eval-smoke: build-eval-image
 	@mkdir -p $(CURDIR)/tmp $(CURDIR)/results
-	docker run --rm \
+	docker run --name $(EVAL_CONTAINER_SMOKE) \
 		--network=none \
 		--read-only \
-		--tmpfs /tmp:rw,size=64m \
-		--tmpfs /workspace/results:rw,size=256m \
-		--tmpfs /workspace/tmp:rw,size=256m \
-		--tmpfs /workspace/sandbox_template/app:rw,size=64m \
+		--tmpfs /tmp:rw,size=512m \
 		--cap-drop=ALL \
 		--memory=4g \
 		--cpus=2 \
 		--workdir /workspace \
 		-v $(CURDIR):/workspace:ro \
-		-v $(CURDIR)/results:/host-results:rw \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
-		mkdir -p /tmp/codeql-cache $(EVAL_SMOKE_ARTIFACTS_ROOT) /workspace/results /tmp/app-src; \
-		cp -R /workspace/sandbox_template/app /tmp/app-src/app; \
-		cp -R /tmp/app-src/app/. /workspace/sandbox_template/app/; \
-		PYTHONDONTWRITEBYTECODE=1 python -c "import sys; from pathlib import Path; from pipeline.schemas import Arm; from tests_harness.test_evaluate import _write_artifact; [print(_write_artifact(Path(sys.argv[1]), arm=arm)) for arm in Arm]" $(EVAL_SMOKE_ARTIFACTS_ROOT); \
+		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/eval-smoke /tmp/repo; \
+		cp -R /workspace/pipeline /workspace/corpus /workspace/sandbox_template /workspace/taxonomies /tmp/repo/; \
+		cd /workspace; \
+		PYTHONDONTWRITEBYTECODE=1 python -c "import sys; from pathlib import Path; from pipeline.schemas import Arm; from tests_harness.test_evaluate import _write_artifact; [print(_write_artifact(Path(sys.argv[1]), arm=arm)) for arm in Arm]" /tmp/eval-smoke; \
+		cd /tmp/repo; \
 		PYTHONDONTWRITEBYTECODE=1 python -m pipeline.evaluate \
 		--run-id $(EVAL_RUN_ID) \
-		--artifacts-root $(EVAL_SMOKE_ARTIFACTS_ROOT) \
-		--corpus-root /workspace/corpus \
-		--sandbox-root /workspace/sandbox_template \
+		--artifacts-root /tmp/eval-smoke \
+		--corpus-root /tmp/repo/corpus \
+		--sandbox-root /tmp/repo/sandbox_template \
 		--rules-dir $(EVAL_RULES_DIR) \
-		--output-root $(EVAL_OUTPUT_ROOT) \
-		--work-dir /workspace/tmp/eval-work \
-		--summary-path $(EVAL_SMOKE_SUMMARY_PATH) \
+		--output-root /tmp/eval-results/evaluation \
+		--work-dir /tmp/eval-work \
+		--summary-path /tmp/eval-results/evaluation_summary_smoke.json \
 		--stages dynamic,semgrep,codeql \
 		--no-pypi \
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
-		--codeql-timeout-seconds 1800; \
-		mkdir -p /host-results; \
-		cp -R /workspace/results/. /host-results/'
+		--codeql-timeout-seconds 1800'
+	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/. $(CURDIR)/results/
+	docker rm $(EVAL_CONTAINER_SMOKE)
