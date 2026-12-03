@@ -1313,9 +1313,10 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-def parse_stages(raw: Iterable[str]) -> tuple[str, ...]:
+def parse_stages(raw: Iterable[str] | str) -> tuple[str, ...]:
+    values: tuple[str, ...] = (raw,) if isinstance(raw, str) else tuple(raw)
     stages: list[str] = []
-    for stage in raw:
+    for stage in values:
         for part in stage.split(","):
             name = part.strip()
             if name not in STAGES:

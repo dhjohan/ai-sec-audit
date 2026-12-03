@@ -166,6 +166,10 @@ def test_parse_stages_validates_and_dedupes() -> None:
         parse_stages(["nope"])
 
 
+def test_parse_stages_accepts_plain_string() -> None:
+    assert parse_stages("dynamic,semgrep") == ("dynamic", "semgrep")
+
+
 def test_discover_run_collects_records_and_missing(tmp_path: Path) -> None:
     run_root = tmp_path
     _write_artifact(run_root)
@@ -596,6 +600,7 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
         output_root=tmp_path / "out",
         work_dir=tmp_path / "work",
         stages=("dynamic", "semgrep", "sca", "codeql"),
+        summary_path=tmp_path / "summary.json",
     )
     def handler(argv: list[str]) -> CommandResult:
         if argv[0] != "codeql" and "pytest" in argv:
@@ -679,6 +684,7 @@ def test_evaluate_run_records_missing_artifacts(tmp_path: Path) -> None:
         output_root=tmp_path / "out",
         work_dir=tmp_path / "work",
         stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
     )
     result = evaluate_run(
         config,
