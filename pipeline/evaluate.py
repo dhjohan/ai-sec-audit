@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,7 +35,7 @@ import urllib.error
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -89,6 +90,7 @@ class CommandRunner(Protocol):
         *,
         cwd: Path,
         timeout_seconds: int,
+        env: Mapping[str, str] | None = None,
     ) -> CommandResult: ...
 
 
@@ -147,7 +149,17 @@ class EvaluationConfig(BaseModel):
 
 
 def default_command_runner() -> CommandRunner:
-    def run(argv: Sequence[str], *, cwd: Path, timeout_seconds: int) -> CommandResult:
+    def run(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        timeout_seconds: int,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        child_env: dict[str, str] | None = None
+        if env:
+            child_env = dict(os.environ)
+            child_env.update(env)
         started = time.monotonic()
         completed = subprocess.run(
             list(argv),
@@ -158,6 +170,7 @@ def default_command_runner() -> CommandRunner:
             errors="replace",
             timeout=timeout_seconds,
             check=False,
+            env=child_env,
         )
         return CommandResult(
             returncode=completed.returncode,
@@ -357,7 +370,6 @@ def codeql_batch_commands(
         "--language=python",
         f"--source-root={codeql_source_dir(config, batch_key)}",
         "--overwrite",
-        f"--compilation-cache={codeql_compilation_cache(config)}",
     ]
     analyze = [
         "codeql",
@@ -644,6 +656,12 @@ def artifact_evidence_dir(config: EvaluationConfig, record: ArtifactRecord) -> P
     return config.output_root / "evidence" / record.target_id / record.arm.value / record.prompt_id
 
 
+def scanner_home(config: EvaluationConfig) -> Path:
+    home = config.work_dir / "scanner-home"
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
 def batch_evidence_dir(config: EvaluationConfig, target_id: str, arm: str) -> Path:
     return config.output_root / "evidence" / target_id / arm / "codeql"
 
@@ -718,6 +736,10 @@ def stage_semgrep(
             semgrep_command(record, config, sarif_path),
             cwd=repo_cwd(config),
             timeout_seconds=config.semgrep_timeout_seconds,
+            env={
+                "HOME": str(scanner_home(config)),
+                "SEMGREP_SETTINGS_FILE": str(config.work_dir / "semgrep-settings.yml"),
+            },
         )
         duration_ms = completed.duration_ms
         if completed.returncode != 0:

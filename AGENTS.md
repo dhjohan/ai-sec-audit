@@ -63,7 +63,8 @@
   A versionless spec (`codeql/python-queries:...`) makes CodeQL query GHCR for "latest".
 - Run scans in `--read-only --network=none` containers with
   `--tmpfs /tmp:rw,size=64m`, and create the cache first: `mkdir -p /tmp/codeql-cache`.
-- Always pass `--compilation-cache=/tmp/codeql-cache`. CodeQL also writes its default
+- Pass `--compilation-cache=<dir>` to `codeql database analyze` only; CodeQL 2.27.6
+  `codeql database create` rejects the flag. CodeQL also writes its default
   compilation cache under `$HOME/.codeql`; the image symlinks that directory to the
   tmpfs path because `$HOME` is read-only at scan time.
 - Never use `--search-path` against the pack download/cache directory; the pinned spec

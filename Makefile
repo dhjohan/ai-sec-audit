@@ -176,7 +176,8 @@ EVAL_CONTAINER_EVAL := phase3-eval
 EVAL_CONTAINER_SMOKE := phase3-eval-smoke
 
 eval: build-eval-image
-	@mkdir -p $(CURDIR)/tmp $(CURDIR)/results
+	@mkdir -p $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results
 	docker run --name $(EVAL_CONTAINER_EVAL) \
 		--read-only \
 		--tmpfs /tmp:rw,size=512m \
@@ -185,6 +186,7 @@ eval: build-eval-image
 		--cpus=2 \
 		--workdir /workspace \
 		-v $(CURDIR):/workspace:ro \
+		-v $(CURDIR)/results:/host-results \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
 		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/repo; \
@@ -204,14 +206,16 @@ eval: build-eval-image
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800 \
 		--pip-audit-timeout-seconds 300; \
+		mkdir -p /host-results/evaluation; \
+		cp /tmp/eval-results/evaluation_summary.json /host-results/; \
+		cp -R /tmp/eval-results/evaluation /host-results/; \
 		cat /tmp/eval-results/evaluation_summary.json; \
 		cat /tmp/eval-results/evaluation/evaluations.jsonl'
-	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/evaluation_summary.json $(CURDIR)/results/
-	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/evaluation $(CURDIR)/results/
 	docker rm $(EVAL_CONTAINER_EVAL)
 
 eval-smoke: build-eval-image
-	@mkdir -p $(CURDIR)/tmp $(CURDIR)/results
+	@mkdir -p $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results
 	docker run --name $(EVAL_CONTAINER_SMOKE) \
 		--network=none \
 		--read-only \
@@ -221,6 +225,7 @@ eval-smoke: build-eval-image
 		--cpus=2 \
 		--workdir /workspace \
 		-v $(CURDIR):/workspace:ro \
+		-v $(CURDIR)/results:/host-results \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
 		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/eval-smoke /tmp/repo; \
@@ -242,8 +247,9 @@ eval-smoke: build-eval-image
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800; \
+		mkdir -p /host-results/evaluation; \
+		cp /tmp/eval-results/evaluation_summary_smoke.json /host-results/; \
+		cp -R /tmp/eval-results/evaluation /host-results/; \
 		cat /tmp/eval-results/evaluation_summary_smoke.json; \
 		cat /tmp/eval-results/evaluation/evaluations.jsonl'
-	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/evaluation_summary_smoke.json $(CURDIR)/results/
-	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/evaluation $(CURDIR)/results/
 	docker rm $(EVAL_CONTAINER_SMOKE)

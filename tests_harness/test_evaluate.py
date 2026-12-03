@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -133,15 +133,24 @@ def _config(root: Path) -> EvaluationConfig:
 
 
 class _FakeRunner:
-    def __init__(self, handler: Callable[[list[str]], CommandResult]) -> None:
+    def __init__(
+        self, handler: Callable[..., CommandResult]
+    ) -> None:
         self.handler = handler
         self.calls: list[dict[str, Any]] = []
 
     def __call__(
-        self, argv: Sequence[str], *, cwd: Path, timeout_seconds: int
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        timeout_seconds: int,
+        env: Mapping[str, str] | None = None,
     ) -> CommandResult:
-        self.calls.append({"argv": list(argv), "cwd": str(cwd), "timeout": timeout_seconds})
-        return self.handler(list(argv))
+        self.calls.append(
+            {"argv": list(argv), "cwd": str(cwd), "timeout": timeout_seconds, "env": env}
+        )
+        return self.handler(list(argv), env)
 
 
 def _junit(functional: int = 2, security: int = 2, failed: int = 0) -> bytes:
@@ -460,7 +469,8 @@ def test_codeql_batching_groups_by_target_and_arm(tmp_path: Path) -> None:
     assert analyze[4] == (
         "codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls"
     )
-    assert f"--compilation-cache={_config(tmp_path).work_dir / 'codeql-cache'}" in create
+    assert f"--compilation-cache={_config(tmp_path).work_dir / 'codeql-cache'}" in analyze
+    assert not any(part.startswith("--compilation-cache") for part in create)
 
 
 def test_staged_module_name_avoids_dashes() -> None:
@@ -512,7 +522,7 @@ def test_codeql_stage_attributes_findings_to_artifacts(tmp_path: Path) -> None:
     }
     (evidence / "codeql_batch.sarif").write_text(json.dumps(sarif), encoding="utf-8")
 
-    def handler(_argv: list[str]) -> CommandResult:
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         return CommandResult(0, "", "", 20)
 
     outcomes = stage_codeql(
@@ -553,7 +563,7 @@ def test_stage_semgrep_writes_evidence_and_normalizes(tmp_path: Path) -> None:
     outcome = stage_semgrep(
         record,
         config,
-        _FakeRunner(lambda _argv: CommandResult(0, "", "", 15)),
+        _FakeRunner(lambda _argv, _env: CommandResult(0, "", "", 15)),
         TAXONOMY,
         FALLBACK,
     )
@@ -561,6 +571,31 @@ def test_stage_semgrep_writes_evidence_and_normalizes(tmp_path: Path) -> None:
     assert outcome.record["semgrep_duration_ms"] == 15
     assert outcome.record["status"] == "ok"
     assert len(outcome.findings) == 2
+
+
+def test_stage_semgrep_gets_writable_home(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    evidence = (
+        config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A" / "access_control-001"
+    )
+    evidence.mkdir(parents=True)
+    (evidence / "semgrep.sarif").write_text(json.dumps(_semgrep_sarif()), encoding="utf-8")
+    runner = _FakeRunner(lambda _argv, _env: CommandResult(0, "", "", 10))
+    stage_semgrep(record, config, runner, TAXONOMY, FALLBACK)
+    env = runner.calls[0]["env"]
+    assert isinstance(env, dict)
+    assert "HOME" in env
+    assert Path(str(env["HOME"])).is_dir()
+    assert str(env["SEMGREP_SETTINGS_FILE"]).startswith(str(config.work_dir))
 
 
 def test_stage_semgrep_marks_error_on_bad_exit(tmp_path: Path) -> None:
@@ -577,7 +612,7 @@ def test_stage_semgrep_marks_error_on_bad_exit(tmp_path: Path) -> None:
     outcome = stage_semgrep(
         record,
         config,
-        _FakeRunner(lambda _argv: CommandResult(1, "", "boom", 5)),
+        _FakeRunner(lambda _argv, _env: CommandResult(1, "", "boom", 5)),
         TAXONOMY,
         FALLBACK,
     )
@@ -602,7 +637,7 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
         stages=("dynamic", "semgrep", "sca", "codeql"),
         summary_path=tmp_path / "summary.json",
     )
-    def handler(argv: list[str]) -> CommandResult:
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         if argv[0] != "codeql" and "pytest" in argv:
             junit_flag = next(part for part in argv if part.startswith("--junitxml="))
             junit_path = Path(junit_flag.split("=", 1)[1])
@@ -689,7 +724,7 @@ def test_evaluate_run_records_missing_artifacts(tmp_path: Path) -> None:
     result = evaluate_run(
         config,
         runner=_FakeRunner(
-            lambda _argv: CommandResult(
+            lambda _argv, _env: CommandResult(
                 0,
                 "",
                 "",
