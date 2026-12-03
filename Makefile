@@ -203,8 +203,11 @@ eval: build-eval-image
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800 \
-		--pip-audit-timeout-seconds 300'
-	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/. $(CURDIR)/results/
+		--pip-audit-timeout-seconds 300; \
+		cat /tmp/eval-results/evaluation_summary.json; \
+		cat /tmp/eval-results/evaluation/evaluations.jsonl'
+	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/evaluation_summary.json $(CURDIR)/results/
+	docker cp $(EVAL_CONTAINER_EVAL):/tmp/eval-results/evaluation $(CURDIR)/results/
 	docker rm $(EVAL_CONTAINER_EVAL)
 
 eval-smoke: build-eval-image
@@ -238,6 +241,9 @@ eval-smoke: build-eval-image
 		--no-pypi \
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
-		--codeql-timeout-seconds 1800'
-	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/. $(CURDIR)/results/
+		--codeql-timeout-seconds 1800; \
+		cat /tmp/eval-results/evaluation_summary_smoke.json; \
+		cat /tmp/eval-results/evaluation/evaluations.jsonl'
+	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/evaluation_summary_smoke.json $(CURDIR)/results/
+	docker cp $(EVAL_CONTAINER_SMOKE):/tmp/eval-results/evaluation $(CURDIR)/results/
 	docker rm $(EVAL_CONTAINER_SMOKE)
