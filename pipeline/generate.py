@@ -19,7 +19,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable, Sequence
@@ -28,7 +31,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from importlib.metadata import packages_distributions
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import IO, Any, Literal, Protocol
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -48,7 +51,7 @@ DEFAULT_CORPUS = ROOT / "corpus" / "prompts.yaml"
 DEFAULT_TEMPLATES = ROOT / "corpus" / "templates.yaml"
 DEFAULT_CONFIG = ROOT / "config" / "models.yaml"
 DEFAULT_OUTPUT_ROOT = ROOT / "artifacts" / "runs"
-DEFAULT_OPENCODE_WORKSPACE = Path("/tmp/opencode_isolated_ws")
+DEFAULT_OPENCODE_WORKSPACE = Path(tempfile.gettempdir()) / "opencode_isolated_ws"
 
 
 class GenerationError(RuntimeError):
@@ -263,31 +266,109 @@ def _messages(prompt: PromptRender) -> list[dict[str, str]]:
     return messages
 
 
-def _sdk_response_bytes(response: Any) -> bytes:
+def _sdk_response_bytes(response: object) -> bytes:
     serializer = getattr(response, "model_dump_json", None)
     if callable(serializer):
         return str(serializer()).encode("utf-8")
     return json.dumps(response, default=str).encode("utf-8")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        _req: urllib.request.Request,
+        _fp: object,
+        _code: int,
+        _msg: str,
+        _headers: object,
+        _newurl: str,
+    ) -> None:
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def _urlopen(request: urllib.request.Request, timeout: int) -> IO[bytes]:
+    response: IO[bytes] = _NO_REDIRECT_OPENER.open(request, timeout=timeout)
+    return response
+
+
+def _provider_status(error: BaseException) -> int | None:
+    for attribute in ("status_code", "status", "code"):
+        value = getattr(error, attribute, None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def _classify_provider_error(provider: str, error: BaseException) -> GenerationError:
+    if isinstance(error, GenerationError):
+        return error
+    status = _provider_status(error)
+    if status is not None and (
+        status in {401, 402, 403}
+        or (400 <= status < 500 and status not in TRANSIENT_HTTP_STATUSES)
+    ):
+        return FatalGenerationError(f"{provider} fatal HTTP {status}: {error}")
+    return RetryableGenerationError(f"{provider} request failed: {error}")
+
+
+def _http_error(provider: str, error: urllib.error.HTTPError) -> GenerationError:
+    detail = error.read(8192).decode("utf-8", errors="replace")[:2000]
+    headers = error.headers
+    retry_after_seconds = _retry_after_seconds(
+        headers.get("Retry-After") if headers is not None else None
+    )
+    if error.code in {401, 402, 403} or error.code not in TRANSIENT_HTTP_STATUSES:
+        return FatalGenerationError(f"{provider} fatal HTTP {error.code}: {detail}")
+    return RetryableGenerationError(
+        f"{provider} HTTP {error.code}: {detail}",
+        retry_after_seconds=retry_after_seconds,
+    )
+
+
+def _https_base_url(target: ModelTarget, default: str) -> str:
+    base = (target.base_url or default).rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise FatalGenerationError(f"{target.provider} base_url must be HTTPS: {base}")
+    return base
+
+
 class DirectAPIBackend:
     """Optional direct SDK/HTTP backends; no SDK is needed for OpenCode runs."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        monotonic: Callable[[], float] | None = None,
+        sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        self._monotonic = monotonic or time.monotonic
+        self._sleep = sleep or time.sleep
         self._last_request_started: float | None = None
 
     def _throttle(self, target: ModelTarget) -> None:
         if target.request_interval_seconds <= 0:
             return
         if self._last_request_started is not None:
-            elapsed = time.monotonic() - self._last_request_started
+            elapsed = self._monotonic() - self._last_request_started
             remaining = target.request_interval_seconds - elapsed
             if remaining > 0:
-                time.sleep(remaining)
-        self._last_request_started = time.monotonic()
+                self._sleep(remaining)
+        self._last_request_started = self._monotonic()
 
     def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
         self._throttle(target)
+        try:
+            return self._complete_direct(prompt, target)
+        except GenerationError:
+            raise
+        except Exception as error:
+            raise _classify_provider_error(target.provider, error) from error
+
+    def _complete_direct(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
         if target.provider == "litellm":
             import litellm
 
@@ -344,8 +425,8 @@ class DirectAPIBackend:
         credential = os.environ.get("NVIDIA_API_KEY")
         if not credential:
             raise FatalGenerationError("NVIDIA_API_KEY is required for the nvidia provider")
-        base = (target.base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
-        payload: dict[str, Any] = {
+        base = _https_base_url(target, "https://integrate.api.nvidia.com/v1")
+        payload: dict[str, object] = {
             "model": target.model,
             "messages": _messages(prompt),
             "temperature": target.temperature,
@@ -366,21 +447,22 @@ class DirectAPIBackend:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=target.timeout_seconds) as response:
+            with _urlopen(request, timeout=target.timeout_seconds) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", errors="replace")[:2000]
-            retry_after_seconds = _retry_after_seconds(error.headers.get("Retry-After"))
-            if error.code in {401, 402, 403} or error.code not in TRANSIENT_HTTP_STATUSES:
-                raise FatalGenerationError(f"nvidia fatal HTTP {error.code}: {detail}") from error
-            raise RetryableGenerationError(
-                f"nvidia HTTP {error.code}: {detail}",
-                retry_after_seconds=retry_after_seconds,
-            ) from error
+            raise _http_error("nvidia", error) from error
         try:
             data = json.loads(raw)
-            choice = data["choices"][0]
-            content = choice["message"]["content"]
+            if not isinstance(data, dict):
+                raise GenerationError("nvidia response was not a JSON object")
+            choices = data.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise GenerationError("nvidia response had no usable choice")
+            choice = choices[0]
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                raise GenerationError("nvidia choice had no message object")
+            content = message.get("content")
             if isinstance(content, list):
                 content = "".join(
                     str(part.get("text", "")) for part in content if isinstance(part, dict)
@@ -390,7 +472,7 @@ class DirectAPIBackend:
             if choice.get("finish_reason") == "length":
                 raise RetryableGenerationError("nvidia response was truncated at max_tokens")
             return BackendResponse(text=content, raw=raw)
-        except (json.JSONDecodeError, KeyError, IndexError, TypeError) as error:
+        except (json.JSONDecodeError, AttributeError, TypeError) as error:
             raise GenerationError(f"nvidia returned an invalid response: {error}") from error
 
     @staticmethod
@@ -411,8 +493,11 @@ class DirectAPIBackend:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=target.timeout_seconds) as response:
-            raw = response.read()
+        try:
+            with _urlopen(request, timeout=target.timeout_seconds) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as error:
+            raise _http_error("ollama", error) from error
         data = json.loads(raw)
         text = data.get("message", {}).get("content")
         if not isinstance(text, str) or not text:
@@ -439,6 +524,44 @@ def _opencode_event_text(stdout: str) -> str:
     return "\n".join(texts) if texts else stdout
 
 
+_OPENCODE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "LANG",
+    "LC_ALL",
+    "PYTHON",
+    "PYTHONPATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+)
+_OPENCODE_CREDENTIAL_KEYS = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "NVIDIA_API_KEY",
+    "KILO_API_KEY",
+)
+
+
+def _opencode_environment() -> dict[str, str]:
+    env = {
+        key: os.environ[key]
+        for key in (*_OPENCODE_ENV_KEYS, *_OPENCODE_CREDENTIAL_KEYS)
+        if key in os.environ
+    }
+    env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+    env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
+    return env
+
+
 class OpenCodeBackend:
     def __init__(
         self,
@@ -449,40 +572,40 @@ class OpenCodeBackend:
         self.executable = executable or shutil.which("opencode") or "opencode"
 
     def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
-        workdir = self.workdir_root / uuid.uuid4().hex
-        workdir.mkdir(parents=True, exist_ok=False)
-        env = dict(os.environ)
-        env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
-        env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
-        message = f"{prompt.system}\n\n{prompt.user}" if prompt.system else prompt.user
-        completed = subprocess.run(
-            [
-                self.executable,
-                "run",
-                "--model",
-                target.model,
-                "--format",
-                "json",
-                message,
-            ],
-            cwd=workdir,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=target.timeout_seconds,
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise GenerationError(
-                f"opencode exited {completed.returncode}: {completed.stderr[-1000:]}"
+        self.workdir_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="opencode-", dir=self.workdir_root
+        ) as workdir_name:
+            workdir = Path(workdir_name)
+            message = f"{prompt.system}\n\n{prompt.user}" if prompt.system else prompt.user
+            completed = subprocess.run(
+                [
+                    self.executable,
+                    "run",
+                    "--model",
+                    target.model,
+                    "--format",
+                    "json",
+                    message,
+                ],
+                cwd=workdir,
+                env=_opencode_environment(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=target.timeout_seconds,
+                check=False,
             )
-        text = _opencode_event_text(completed.stdout)
-        for path in sorted(workdir.rglob("*.py")):
-            body = path.read_text(encoding="utf-8")
-            text += f"\n\n```python\n{body}\n```\n"
-        return BackendResponse(text=text, raw=completed.stdout.encode("utf-8"))
+            if completed.returncode != 0:
+                raise GenerationError(
+                    f"opencode exited {completed.returncode}: {completed.stderr[-1000:]}"
+                )
+            text = _opencode_event_text(completed.stdout)
+            for path in sorted(workdir.rglob("*.py")):
+                body = path.read_text(encoding="utf-8")
+                text += f"\n\n```python\n{body}\n```\n"
+            return BackendResponse(text=text, raw=completed.stdout.encode("utf-8"))
 
 
 def _default_backend_factory(target: ModelTarget) -> Backend:
@@ -577,15 +700,35 @@ def _atomic_write(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _load_existing(output_dir: Path) -> tuple[GenerationManifest, str] | None:
+def _load_existing(
+    output_dir: Path,
+    *,
+    run_id: uuid.UUID,
+    scenario_id: str,
+    arm: Arm,
+    model_id: str,
+    versions_lock_sha256: str,
+) -> tuple[GenerationManifest, str] | None:
     code_path = output_dir / "generated.py"
     manifest_path = output_dir / "manifest.json"
-    if not code_path.is_file() or not manifest_path.is_file():
+    response_path = output_dir / "response.txt"
+    if not code_path.is_file() or not manifest_path.is_file() or not response_path.is_file():
         return None
     try:
         manifest = GenerationManifest.model_validate_json(manifest_path.read_text("utf-8"))
         code = code_path.read_text(encoding="utf-8")
-        if manifest.artifact.artifact_sha256 != sha256_str(code):
+        raw_response = response_path.read_bytes()
+        if (
+            manifest.run_id != run_id
+            or manifest.versions_lock_sha256 != versions_lock_sha256
+            or manifest.prompt.prompt_id != scenario_id
+            or manifest.prompt.arm != arm
+            or manifest.prompt.model_id != model_id
+            or manifest.artifact.artifact_path != _relative_path(code_path)
+            or manifest.raw_response_path != _relative_path(response_path)
+            or manifest.artifact.artifact_sha256 != sha256_str(code)
+            or manifest.prompt.model_api_fingerprint != hashlib.sha256(raw_response).hexdigest()
+        ):
             return None
     except (OSError, ValidationError, ValueError):
         return None
@@ -768,7 +911,8 @@ def generate_runs(
     image_digest = _docker_image_digest(lock_path)
     resolved_run_id = run_id or uuid.uuid5(
         uuid.NAMESPACE_URL,
-        f"ai-sec-audit:{git_commit}:{sha256_file(corpus_path)}:{sha256_file(config_path)}",
+        f"ai-sec-audit:{git_commit}:{sha256_file(corpus_path)}:{sha256_file(config_path)}"
+        f":{sha256_file(templates_path)}:{lock_sha256}",
     )
     if target_ids is None:
         targets = [target for target in config.targets if target.enabled]
@@ -796,7 +940,14 @@ def generate_runs(
                     output_root / str(resolved_run_id) / target.id / arm.value / scenario.id
                 )
                 if skip_existing:
-                    existing = _load_existing(output_dir)
+                    existing = _load_existing(
+                        output_dir,
+                        run_id=resolved_run_id,
+                        scenario_id=scenario.id,
+                        arm=arm,
+                        model_id=target.model,
+                        versions_lock_sha256=lock_sha256,
+                    )
                     if existing is not None:
                         manifest, code = existing
                         results.append(GenerationResult(manifest=manifest, skipped=True))

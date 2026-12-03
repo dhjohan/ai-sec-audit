@@ -27,6 +27,8 @@ from pipeline.generate import (
     OpenCodeBackend,
     PromptRender,
     RetryableGenerationError,
+    _classify_provider_error,
+    _NoRedirectHandler,
     _retry_after_seconds,
     extract_python_code,
     generate_runs,
@@ -152,7 +154,7 @@ class FakeResponse:
 def _patch_nvidia_urlopen(
     monkeypatch: pytest.MonkeyPatch, fake_urlopen: Callable[..., object]
 ) -> None:
-    monkeypatch.setattr("pipeline.generate.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("pipeline.generate._urlopen", fake_urlopen)
     monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
 
 
@@ -342,6 +344,7 @@ def test_opencode_backend_isolated_workspace_and_json_events(
         return subprocess.CompletedProcess(command, 0, stdout=event, stderr="")
 
     monkeypatch.setattr("pipeline.generate.subprocess.run", fake_run)
+    monkeypatch.setenv("AUDIT_UNRELATED_SECRET", "do-not-forward")
     workspace = tmp_path / "opencode_isolated_ws"
     backend = OpenCodeBackend(workdir_root=workspace, executable="opencode")
     target = ModelTarget(id="oc", provider="opencode", model="provider/model")
@@ -354,10 +357,12 @@ def test_opencode_backend_isolated_workspace_and_json_events(
     cwd = captured["cwd"]
     assert isinstance(cwd, Path)
     assert cwd.parent == workspace
+    assert not cwd.exists()
     env = captured["env"]
     assert isinstance(env, dict)
     assert env["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert "AUDIT_UNRELATED_SECRET" not in env
     assert response.raw == event.encode("utf-8")
     assert extract_python_code(response.text) == "import os\n"
 
@@ -413,18 +418,18 @@ def test_nvidia_requires_credential(monkeypatch: pytest.MonkeyPatch) -> None:
         DirectAPIBackend().complete(PromptRender(naive="n", user="u", system=None), target)
 
 
-def test_direct_backend_throttles_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_direct_backend_throttles_requests() -> None:
     monotonic_values = iter([100.0, 102.0, 110.0, 125.0, 130.0])
     delays: list[float] = []
-    monkeypatch.setattr("pipeline.generate.time.monotonic", lambda: next(monotonic_values))
-    monkeypatch.setattr("pipeline.generate.time.sleep", delays.append)
     target = ModelTarget(
         id="nv",
         provider="nvidia",
         model="test/model",
         request_interval_seconds=10.0,
     )
-    backend = DirectAPIBackend()
+    backend = DirectAPIBackend(
+        monotonic=lambda: next(monotonic_values), sleep=delays.append
+    )
     backend._throttle(target)
     backend._throttle(target)
     backend._throttle(target)
@@ -595,6 +600,61 @@ def test_nvidia_truncated_content_is_retryable(monkeypatch: pytest.MonkeyPatch) 
         DirectAPIBackend().complete(
             PromptRender(naive="n", user="u", system=None), _nvidia_target()
         )
+
+
+def test_no_redirect_handler_refuses_redirects() -> None:
+    handler = _NoRedirectHandler()
+    request = urllib.request.Request("https://example.com/api")
+    handler.redirect_request(request, object(), 302, "Found", object(), "https://evil.example")
+
+
+def test_nvidia_rejects_non_https_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-secret")
+    target = ModelTarget(
+        id="nv", provider="nvidia", model="test/model", base_url="http://example.com/v1"
+    )
+    with pytest.raises(FatalGenerationError, match="HTTPS"):
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), target
+        )
+
+
+def test_nvidia_malformed_choice_is_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_nvidia_payload(monkeypatch, {"choices": [{"message": "bad"}]})
+    with pytest.raises(GenerationError, match="no message object"):
+        DirectAPIBackend().complete(
+            PromptRender(naive="n", user="u", system=None), _nvidia_target()
+        )
+
+
+def test_provider_errors_are_classified_by_status() -> None:
+    class StatusError(Exception):
+        def __init__(self, status_code: int) -> None:
+            super().__init__("provider failure")
+            self.status_code = status_code
+
+    fatal = _classify_provider_error("openai", StatusError(401))
+    retryable = _classify_provider_error("openai", StatusError(429))
+    unknown = _classify_provider_error("openai", RuntimeError("boom"))
+    assert isinstance(fatal, FatalGenerationError)
+    assert isinstance(retryable, RetryableGenerationError)
+    assert isinstance(unknown, RetryableGenerationError)
+
+
+def test_skip_existing_rejects_tampered_artifact(tmp_path: Path) -> None:
+    first = FakeBackend()
+    _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A])
+    code_path = (
+        tmp_path / "runs" / str(RUN_ID) / "fake-model" / "A" / "alpha-001" / "generated.py"
+    )
+    code_path.write_text("tampered = True\n", encoding="utf-8")
+
+    second = FakeBackend()
+    run = _generate(tmp_path, second, prompt_ids=["alpha-001"], arms=[Arm.A], skip_existing=True)
+    assert len(second.prompts) == 1
+    assert len(run.results) == 1
+    assert run.results[0].skipped is False
+    assert code_path.read_text(encoding="utf-8") == BASE_CODE
 
 
 def test_continue_on_error_records_failure_and_continues(tmp_path: Path) -> None:
