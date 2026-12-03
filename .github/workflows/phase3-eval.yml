@@ -1,0 +1,80 @@
+name: Phase 3 Evaluate
+
+on:
+  push:
+    branches: [main, "feat/phase3-evaluator"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  phase3-eval:
+    name: Phase 3 offline smoke evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build pinned eval image and run offline smoke evaluation
+        run: make eval-smoke
+
+      - name: Verify smoke summary
+        run: |
+          python - "$GITHUB_WORKSPACE/results/evaluation_summary_smoke.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          REQUIRED = (
+              "schema_version",
+              "run_id",
+              "evaluator_commit",
+              "generated_at",
+              "totals",
+              "by_target",
+              "findings_by_owasp",
+              "semgrep_findings_total",
+              "codeql_findings_total",
+              "pypi_missing_packages_total",
+              "pip_audit_status",
+              "integrity_failures",
+              "missing_artifacts",
+          )
+          RUN_ID = "036340a9-1d07-43a8-bd28-c2d5650b90e7"
+          TARGET = "nvidia-nemotron-lightning"
+          ARTIFACTS = 3
+          ARMS = ["A", "B", "C"]
+
+          summary = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          missing = [key for key in REQUIRED if key not in summary]
+          assert not missing, f"summary keys missing: {missing}"
+          assert summary["run_id"] == RUN_ID, summary["run_id"]
+          totals = summary["totals"]
+          assert totals["artifacts"] == ARTIFACTS, totals
+          assert totals["error"] == 0, totals
+          assert totals["compile_error"] == 0, totals
+          assert not summary["integrity_failures"], summary["integrity_failures"]
+          assert not summary["missing_artifacts"], summary["missing_artifacts"]
+          by_target = summary["by_target"]
+          assert set(by_target) == {TARGET}, sorted(by_target)
+          assert sorted(by_target[TARGET]["by_arm"]) == ARMS, sorted(by_target[TARGET]["by_arm"])
+          assert by_target[TARGET]["artifacts"] == ARTIFACTS, by_target[TARGET]
+          print("phase3 smoke summary OK")
+          print(json.dumps(totals, indent=2, sort_keys=True))
+          PY
+
+      - name: Print smoke summary
+        run: python -m json.tool results/evaluation_summary_smoke.json
+
+      - name: Upload smoke evaluation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-smoke-evaluation
+          path: |
+            results/evaluation_summary_smoke.json
+            results/evaluation/
