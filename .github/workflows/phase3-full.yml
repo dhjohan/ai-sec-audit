@@ -1,0 +1,71 @@
+name: Phase 3 Full Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run directory under artifacts/runs/ to evaluate
+        required: true
+        default: "036340a9-1d07-43a8-bd28-c2d5650b90e7"
+      artifacts_zip_url:
+        description: URL to a zip of the artifacts/ tree (e.g. a private release asset). Raw artifacts are never committed to git.
+        required: true
+      expected_artifacts:
+        description: Expected evaluation rows (present artifacts plus recorded missing ones)
+        required: true
+        default: "369"
+
+jobs:
+  phase3-full:
+    name: Full sandboxed evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch raw artifacts zip
+        env:
+          ZIP_URL: ${{ inputs.artifacts_zip_url }}
+        run: |
+          set -e
+          curl -fsSL "$ZIP_URL" -o /tmp/artifacts.zip
+          mkdir -p artifacts
+          unzip -q /tmp/artifacts.zip -d artifacts
+          test -d "artifacts/runs/${{ inputs.run_id }}"
+          find "artifacts/runs/${{ inputs.run_id }}" -name manifest.json | wc -l
+
+      - name: Build pinned eval image and run full evaluation
+        run: make eval EVAL_RUN_ID=${{ inputs.run_id }}
+
+      - name: Verify full summary
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          EXPECTED: ${{ inputs.expected_artifacts }}
+        run: |
+          python - "results/evaluation_summary.json" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          summary = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert summary["run_id"] == os.environ["RUN_ID"], summary["run_id"]
+          totals = summary["totals"]
+          expected = int(os.environ["EXPECTED"])
+          assert totals["artifacts"] == expected, totals
+          print("phase3 full summary OK")
+          print(json.dumps(totals, indent=2, sort_keys=True))
+          PY
+
+      - name: Upload evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-full-evaluation
+          path: |
+            results/evaluation_summary.json
+            results/evaluation/
