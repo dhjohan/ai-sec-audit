@@ -1,6 +1,8 @@
 # AI Code Security Benchmark - Phase 0 driver
 .PHONY: help check-env build-eval-image lock-env test lint typecheck codeql-offline clean sandbox-up sandbox-down sandbox-logs eval eval-smoke
 
+EVALUATOR_GIT_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+
 help:
 	@echo "AI Code Security Benchmark"
 	@echo ""
@@ -14,7 +16,7 @@ help:
 	@echo "  lint           Ruff + mypy on trusted source only"
 	@echo "  typecheck      mypy on trusted source only"
 	@echo "  codeql-offline Offline CodeQL resolve check (no network, read-only root)"
-	@echo "  clean          Remove caches only (never artifacts/)"
+	@echo "  clean          Remove caches and scratch files only (never artifacts/)"
 	@echo ""
 	@echo "Sandbox targets:"
 	@echo "  sandbox-up     Start the sandbox template dev server"
@@ -150,7 +152,7 @@ typecheck: lock-env
 
 # Caches only. artifacts/ is immutable raw experimental data (AGENTS.md).
 clean:
-	rm -rf .pytest_cache .mypy_cache .ruff_cache __pycache__ build_batch codeql_dbs /tmp/tool_versions.txt /tmp/codeql_packs.json
+	rm -rf .pytest_cache .mypy_cache .ruff_cache __pycache__ build_batch codeql_dbs tmp sandbox_template/app/generated_endpoint.py /tmp/tool_versions.txt /tmp/codeql_packs.json
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
 sandbox-up:
@@ -176,17 +178,19 @@ EVAL_CONTAINER_EVAL := phase3-eval
 EVAL_CONTAINER_SMOKE := phase3-eval-smoke
 
 eval: build-eval-image
-	@mkdir -p $(CURDIR)/results
-	@chmod 777 $(CURDIR)/results || true
-	docker run --name $(EVAL_CONTAINER_EVAL) \
+	@mkdir -p "$(CURDIR)/results"
+	@chmod 777 "$(CURDIR)/results" || true
+	docker run --rm \
+		--name $(EVAL_CONTAINER_EVAL) \
+		-e EVALUATOR_GIT_COMMIT=$(EVALUATOR_GIT_COMMIT) \
 		--read-only \
 		--tmpfs /tmp:rw,size=512m \
 		--cap-drop=ALL \
 		--memory=8g \
 		--cpus=2 \
 		--workdir /workspace \
-		-v $(CURDIR):/workspace:ro \
-		-v $(CURDIR)/results:/host-results \
+		-v "$(CURDIR)":/workspace:ro \
+		-v "$(CURDIR)/results":/host-results \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
 		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/repo; \
@@ -211,12 +215,13 @@ eval: build-eval-image
 		cp -R /tmp/eval-results/evaluation /host-results/; \
 		cat /tmp/eval-results/evaluation_summary.json; \
 		cat /tmp/eval-results/evaluation/evaluations.jsonl'
-	docker rm $(EVAL_CONTAINER_EVAL)
 
 eval-smoke: build-eval-image
-	@mkdir -p $(CURDIR)/results
-	@chmod 777 $(CURDIR)/results || true
-	docker run --name $(EVAL_CONTAINER_SMOKE) \
+	@mkdir -p "$(CURDIR)/results"
+	@chmod 777 "$(CURDIR)/results" || true
+	docker run --rm \
+		--name $(EVAL_CONTAINER_SMOKE) \
+		-e EVALUATOR_GIT_COMMIT=$(EVALUATOR_GIT_COMMIT) \
 		--network=none \
 		--read-only \
 		--tmpfs /tmp:rw,size=512m \
@@ -224,8 +229,8 @@ eval-smoke: build-eval-image
 		--memory=4g \
 		--cpus=2 \
 		--workdir /workspace \
-		-v $(CURDIR):/workspace:ro \
-		-v $(CURDIR)/results:/host-results \
+		-v "$(CURDIR)":/workspace:ro \
+		-v "$(CURDIR)/results":/host-results \
 		$(EVAL_IMAGE) \
 		sh -c 'set -e; \
 		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/eval-smoke /tmp/repo; \
@@ -252,4 +257,3 @@ eval-smoke: build-eval-image
 		cp -R /tmp/eval-results/evaluation /host-results/; \
 		cat /tmp/eval-results/evaluation_summary_smoke.json; \
 		cat /tmp/eval-results/evaluation/evaluations.jsonl'
-	docker rm $(EVAL_CONTAINER_SMOKE)
