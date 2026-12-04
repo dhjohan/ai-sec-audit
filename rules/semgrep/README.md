@@ -13,6 +13,8 @@ Vendored from the Semgrep registry on 2026-11-26:
 - `vendor/xss.yaml`               <- `p/xss`
 
 `python-baseline.yaml` is the project's own small ruleset.
+`fastapi_custom.yaml` is the project's own FastAPI-specific ruleset and is used
+by the Phase 3 evaluator.
 
 Registry packs can share rule ids, so validate and run them **one config file
 per Semgrep invocation** (the Dockerfile validates each file individually).
@@ -21,7 +23,7 @@ Hashes of every file here are recorded in `versions.lock.json` by
 
 ## Scan-time overlap (Phase 3)
 
-Empirically verified with Semgrep 1.187.0: `semgrep scan` given all five
+Empirically verified with Semgrep 1.187.0: `semgrep scan` given all six
 `--config` files together exits 0 and does **not** raise a duplicate-ID error
 (that only bit us when validating the whole directory at once, which is why the
 Dockerfile validates per file).
