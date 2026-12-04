@@ -117,12 +117,15 @@ def test_post_stamps_image_digest_and_refreshes_tool_versions(
     assert data["image_digest"] == IMAGE_DIGEST
     tools = data["tool_versions"]
     assert isinstance(tools, dict)
+    assert set(tools) == set(lock_env.TOOL_VERSION_MAPPING.values())
     assert tools["codeql"] == "2.27.6"
     assert tools["codeql_python_pack"] == "codeql/python-queries@1.7.2"
     assert tools["python"] == "3.12"
     assert tools["semgrep"] == "1.187.0"
     assert tools["pip_audit"] == "2.8.0"
-    assert tools["ruff"] == "0.6.9"
+    probed = data["image_tool_versions"]
+    assert isinstance(probed, dict)
+    assert probed["ruff"] == "0.6.9"
     assert lock.read_text(encoding="utf-8") == REAL_LOCK.read_text(encoding="utf-8")
     assert "WARNING" not in capsys.readouterr().err
 

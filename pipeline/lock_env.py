@@ -4,10 +4,12 @@ Usage:
   python pipeline/lock_env.py pre
   python pipeline/lock_env.py post <tool_versions_file> <codeql_packs_json>
 
-``post`` refreshes ``tool_versions`` from the pins declared in
+``post`` writes ``tool_versions`` from the pins declared in
 ``docker/Dockerfile.eval`` (mapped through ``TOOL_VERSION_MAPPING``, the same
 mapping ``.github/workflows/versions-drift.yml`` checks) and stamps
-``image_digest`` from ``docker image inspect``. Stamping degrades to
+``image_digest`` from ``docker image inspect``. The versions probed from the
+built image are recorded separately under ``image_tool_versions`` so the
+canonical pins stay comparable with the Dockerfile. Stamping degrades to
 ``"unknown"`` with a loud stderr warning when docker is unavailable, so a
 recorded digest is never silently lost.
 """
@@ -177,12 +179,11 @@ def _codeql_packs(path: Path) -> dict[str, dict[str, str]]:
 
 
 def post(tool_versions_file: Path, codeql_packs_file: Path) -> dict[str, object]:
-    tools = _probe_tool_versions(tool_versions_file)
-    tools.update(_dockerfile_tool_versions())
     data = _load()
     data["docker_image"] = DOCKER_IMAGE
     data["image_digest"] = _docker_image_digest()
-    data["tool_versions"] = tools
+    data["tool_versions"] = _dockerfile_tool_versions()
+    data["image_tool_versions"] = _probe_tool_versions(tool_versions_file)
     data["codeql_packs"] = _codeql_packs(codeql_packs_file)
     return data
 
