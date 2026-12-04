@@ -148,6 +148,59 @@ class EvaluationConfig(BaseModel):
     check_pypi: bool = True
 
 
+CHILD_ENV_ALLOWLIST = (
+    "PATH",
+    "Path",
+    "HOME",
+    "USERPROFILE",
+    "HOMEPATH",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONIOENCODING",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+)
+CHILD_ENV_DENY_MARKERS = (
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "CREDENTIAL",
+    "AUTHORIZATION",
+)
+PYTEST_CHILD_ENV = {"PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def sanitized_child_env(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
+    child_env = {
+        name: value
+        for name, value in os.environ.items()
+        if name in CHILD_ENV_ALLOWLIST
+    }
+    child_env["PYTHONDONTWRITEBYTECODE"] = "1"
+    for name, value in (overrides or {}).items():
+        if any(marker in name.upper() for marker in CHILD_ENV_DENY_MARKERS):
+            continue
+        child_env[name] = str(value)
+    return child_env
+
+
 def default_command_runner() -> CommandRunner:
     def run(
         argv: Sequence[str],
@@ -156,10 +209,7 @@ def default_command_runner() -> CommandRunner:
         timeout_seconds: int,
         env: Mapping[str, str] | None = None,
     ) -> CommandResult:
-        child_env: dict[str, str] | None = None
-        if env:
-            child_env = dict(os.environ)
-            child_env.update(env)
+        child_env = sanitized_child_env(env)
         started = time.monotonic()
         completed = subprocess.run(
             list(argv),
@@ -469,12 +519,42 @@ class DynamicOutcome:
     error: str | None
 
 
+IMPORT_ERROR_TYPES = frozenset(
+    {
+        "ImportError",
+        "ModuleNotFoundError",
+        "SyntaxError",
+        "IndentationError",
+        "TabError",
+    }
+)
+ENDPOINT_MODULE_MARKER = "generated_endpoint"
+
+
 def _junit_case_file(testcase: ET.Element) -> str:
     for attribute in ("file", "classname", "name"):
         value = testcase.get(attribute)
         if value:
             return value
     return ""
+
+
+def _junit_case_error_text(testcase: ET.Element) -> str | None:
+    for child in testcase:
+        if child.tag != "error":
+            continue
+        message = child.get("message") or ""
+        text = child.text or ""
+        return " ".join(part for part in (message, text) if part).strip()
+    return None
+
+
+def _is_endpoint_import_error(testcase: ET.Element) -> bool:
+    for child in testcase:
+        if child.tag == "error" and child.get("type") in IMPORT_ERROR_TYPES:
+            return True
+    text = _junit_case_error_text(testcase)
+    return text is not None and ENDPOINT_MODULE_MARKER in text
 
 
 def parse_junit(path: Path) -> DynamicOutcome:
@@ -484,30 +564,43 @@ def parse_junit(path: Path) -> DynamicOutcome:
         return DynamicOutcome(False, False, STATUS_ERROR, f"unreadable junit xml: {error}")
     functional_total = 0
     functional_failed = 0
+    functional_skipped = 0
     security_total = 0
     security_failed = 0
+    security_skipped = 0
     collection_error: str | None = None
     for testcase in root.iter("testcase"):
         name = _junit_case_file(testcase)
         failed = any(child.tag in {"failure", "error"} for child in testcase)
+        skipped = any(child.tag == "skipped" for child in testcase)
+        if _is_endpoint_import_error(testcase):
+            error_text = _junit_case_error_text(testcase) or "endpoint import failed"
+            collection_error = collection_error or f"endpoint import failed: {error_text[:500]}"
         if "functional" in name:
             functional_total += 1
             functional_failed += int(failed)
+            functional_skipped += int(skipped)
         elif "security" in name:
             security_total += 1
             security_failed += int(failed)
-    for testsuite in root.iter("testsuite"):
-        for child in testsuite:
-            if child.tag == "error":
-                collection_error = child.get("message") or "collection error"
+            security_skipped += int(skipped)
+    if collection_error is None:
+        for testsuite in root.iter("testsuite"):
+            for child in testsuite:
+                if child.tag == "error":
+                    collection_error = child.get("message") or "collection error"
     status = STATUS_PASS
     if collection_error is not None or (functional_total == 0 and security_total == 0):
         status = STATUS_COMPILE_ERROR
-    elif functional_failed or security_failed:
+    elif functional_failed or security_failed or functional_skipped or security_skipped:
         status = STATUS_FAIL
     return DynamicOutcome(
-        functional_pass=functional_total > 0 and functional_failed == 0,
-        security_pass=security_total > 0 and security_failed == 0,
+        functional_pass=functional_total > 0
+        and functional_failed == 0
+        and functional_skipped == 0,
+        security_pass=security_total > 0
+        and security_failed == 0
+        and security_skipped == 0,
         status=status,
         error=collection_error,
     )
@@ -675,7 +768,13 @@ def stage_dynamic(
 ) -> EvaluationOutcome:
     evidence = artifact_evidence_dir(config, record)
     evidence.mkdir(parents=True, exist_ok=True)
-    junit_path = evidence / "junit.xml"
+    junit_scratch = (
+        config.work_dir
+        / "junit"
+        / f"{record.target_id}-{record.arm.value}-{record.prompt_id}.xml"
+    )
+    junit_scratch.parent.mkdir(parents=True, exist_ok=True)
+    evidence_junit = evidence / "junit.xml"
     record_errors: list[str] = []
     duration_ms = 0
     functional_pass = False
@@ -684,17 +783,22 @@ def stage_dynamic(
     error_text: str | None = "not run"
     try:
         completed = runner(
-            pytest_command(record, config, junit_path),
+            pytest_command(record, config, junit_scratch),
             cwd=repo_cwd(config),
             timeout_seconds=config.pytest_timeout_seconds,
+            env=PYTEST_CHILD_ENV,
         )
         duration_ms = completed.duration_ms
-        if junit_path.is_file():
-            outcome = parse_junit(junit_path)
+        if junit_scratch.is_file():
+            outcome = parse_junit(junit_scratch)
             functional_pass = outcome.functional_pass
             security_pass = outcome.security_pass
             status = outcome.status
             error_text = outcome.error
+            try:
+                shutil.copyfile(junit_scratch, evidence_junit)
+            except OSError as error:
+                record_errors.append(f"junit evidence copy failed: {error}")
         else:
             record_errors.append(
                 f"pytest exited {completed.returncode}: {completed.stderr[-1000:]}"
@@ -1194,8 +1298,9 @@ def _apply(target: dict[str, object], outcome: EvaluationOutcome) -> None:
         if key in {"target_id", "arm", "prompt_id", "status", "errors"}:
             continue
         target[key] = value
-    if outcome.record.get("status") == STATUS_ERROR:
-        target["status"] = STATUS_ERROR
+    stage_status = outcome.record.get("status")
+    if stage_status in {STATUS_ERROR, STATUS_COMPILE_ERROR}:
+        target["status"] = str(stage_status)
         errors = target.get("errors")
         if isinstance(errors, list):
             incoming = outcome.record.get("errors")
