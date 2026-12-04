@@ -89,7 +89,9 @@ python -m pipeline.evaluate --help   # flags and defaults
 python -m pipeline.evaluate --run-id <run-id>
 ```
 
-The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; a GitHub Actions smoke workflow executes the evaluator in the eval image as well (in flight).
+The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; the `Phase 3 Evaluate` GitHub Actions workflow runs the smoke pass in CI. `make eval` intentionally keeps networking enabled because the SCA stage calls PyPI and pip-audit; trust isolation there comes from `--read-only --cap-drop=ALL` and per-stage writable `$HOME` overrides, while `eval-smoke` runs fully `--network=none`. The dynamic test suite itself is network-free (the corpus conftest fakes all outbound HTTP).
+
+To evaluate a full run in CI without ever committing raw artifacts, dispatch the `Phase 3 Full Evaluation` workflow with the run id and a URL to a zip of the `artifacts/` tree (for example a private release asset). The workflow downloads the zip, runs `make eval`, verifies the summary totals, and uploads the results as a workflow artifact. Locally with Docker, `make eval EVAL_RUN_ID=<run-id>` does the same.
 
 Evidence lands under `results/`:
 
@@ -102,6 +104,9 @@ results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
 `results/evaluation/` (the evidence tree) is gitignored and produced per run;
 `results/evaluation_summary.json` is the committed aggregate.
 ```
+
+`results/evaluation/` (the evidence tree) is gitignored and produced per run;
+`results/evaluation_summary.json` is the committed aggregate.
 
 Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`.
 
