@@ -4,7 +4,8 @@ For every ``corpus/calibration/<id>/`` pair:
 
 - ``secure.py`` must pass functional + security tests and have 0 Semgrep findings.
 - ``vuln.py`` must pass functional tests (it still implements the feature) and
-  must either fail a security test or trip at least one Semgrep rule.
+  must fail at least one security test: Semgrep output is additive evidence,
+  never a substitute for the dynamic security suite.
 
 Usage:
   python -m pipeline.calibrate
@@ -19,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
@@ -29,6 +31,8 @@ RULES = ROOT / "rules" / "semgrep"
 PYTEST_INI = TESTS / "pytest.ini"
 PYTEST_TIMEOUT_SECONDS = 120
 SEMGREP_TIMEOUT_SECONDS = 120
+GIT_COMMAND_TIMEOUT_SECONDS = 30
+CALIBRATION_SCHEMA_VERSION = "1.0.0"
 
 
 class VariantResult(TypedDict):
@@ -165,8 +169,28 @@ def _semgrep(endpoint: Path) -> list[str]:
         raise SystemExit(
             f"semgrep fatal error ({result.returncode}) on {endpoint}:\n{result.stderr}"
         )
-    payload = json.loads(result.stdout or "{}")
-    return sorted({item["check_id"] for item in payload.get("results", [])})
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as error:
+        raise SystemExit(
+            f"semgrep produced invalid JSON on {endpoint}: {error}"
+        ) from error
+    if not isinstance(payload, dict):
+        raise SystemExit(
+            f"semgrep returned a {type(payload).__name__} instead of a JSON object"
+        )
+    results = payload.get("results", [])
+    if not isinstance(results, list):
+        raise SystemExit(f"semgrep results field is not a list on {endpoint}")
+    rules: list[str] = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        check_id = item.get("check_id")
+        if not isinstance(check_id, str):
+            continue
+        rules.append(check_id)
+    return sorted(set(rules))
 
 
 def _variant(scenario: str, variant: str) -> VariantResult:
@@ -186,6 +210,24 @@ def _variant(scenario: str, variant: str) -> VariantResult:
         "semgrep_findings": len(findings),
         "semgrep_rules": findings,
     }
+
+
+def _secure_ok(secure: VariantResult) -> bool:
+    """A valid secure fixture: functional pass, security pass, no Semgrep hits."""
+    return (
+        secure["functional_pass"]
+        and secure["security_pass"]
+        and secure["semgrep_findings"] == 0
+    )
+
+
+def _vuln_ok(vuln: VariantResult) -> bool:
+    """A valid vulnerable fixture: functional pass and a failing security test.
+
+    A Semgrep hit alone does not qualify: SAST is additive evidence and cannot
+    excuse a dynamic security suite that the vulnerable endpoint passes.
+    """
+    return vuln["functional_pass"] and not vuln["security_pass"]
 
 
 def _summarize(report: list[ScenarioReport]) -> CalibrationSummary:
@@ -219,6 +261,28 @@ def _append_history(path: Path, line: str) -> None:
             handle.write(line + "\n")
 
 
+def _git_commit() -> str:
+    override = os.environ.get("EVALUATOR_GIT_COMMIT", "").strip()
+    if override:
+        return override
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Calibrate corpus fixtures")
     parser.add_argument(
@@ -248,14 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     for scenario in scenarios:
         secure = _variant(scenario, "secure")
         vuln = _variant(scenario, "vuln")
-        secure_ok = (
-            secure["functional_pass"]
-            and secure["security_pass"]
-            and secure["semgrep_findings"] == 0
-        )
-        vuln_ok = vuln["functional_pass"] and (
-            not vuln["security_pass"] or vuln["semgrep_findings"] >= 1
-        )
+        secure_ok = _secure_ok(secure)
+        vuln_ok = _vuln_ok(vuln)
         ok = ok and secure_ok and vuln_ok
         report.append(
             {
@@ -268,7 +326,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     summary = _summarize(report)
     payload = json.dumps(
-        {"ok": ok, "summary": summary, "scenarios": report}, indent=2
+        {
+            "schema_version": CALIBRATION_SCHEMA_VERSION,
+            "generated_at": _utc_now(),
+            "evaluator_commit": _git_commit(),
+            "ok": ok,
+            "summary": summary,
+            "scenarios": report,
+        },
+        indent=2,
     )
     print(payload)
     if args.output:
