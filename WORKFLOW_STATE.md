@@ -17,9 +17,13 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 
 ## 2026-12-04
 
-Infra/docs hardening (branch `fix/p5-infra-docs`): `make eval`/`eval-smoke` now run with `--rm` and pass `EVALUATOR_GIT_COMMIT`, `make clean` also clears the local `tmp/` work dir and a leftover `generated_endpoint.py`, `corpus/tests/pytest.ini` gained `--import-mode=importlib` so the whole corpus tree is collectable, `.gitattributes` pins LF line endings, and workflow scopes were tightened (`permissions: contents: read`, default-branch triggers, `EVALUATOR_GIT_COMMIT` passthrough, sha256-verified zip input for `phase3-full`). New `Versions Drift` workflow compares the `docker/Dockerfile.eval` pins against `versions.lock.json` `tool_versions`.
+Infra/docs hardening (PR #30): `make eval`/`eval-smoke` now run with `--rm` and pass `EVALUATOR_GIT_COMMIT`, `make clean` also clears the local `tmp/` work dir and a leftover `generated_endpoint.py`, `corpus/tests/pytest.ini` gained `--import-mode=importlib` so the whole corpus tree is collectable, `.gitattributes` pins LF line endings, and workflow scopes were tightened (`permissions: contents: read`, default-branch triggers, `EVALUATOR_GIT_COMMIT` passthrough, sha256-verified zip input for `phase3-full`). The `Versions Drift` workflow compares the `docker/Dockerfile.eval` pins against `versions.lock.json` `tool_versions`.
 
-In flight on top of `main`: P1 benchmark integrity (`fix/p1-benchmark-integrity`), P2 reproducibility/provenance (`fix/p2-reproducibility-provenance`), P3 robustness/SCA (`fix/p3-robustness-sca`), P4 sandbox hardening (`fix/p4-sandbox-hardening`).
+Exhaustive code-review fix plan (all merged):
+- P1 benchmark integrity (PR #32): `compile_error` is now reported (import-failed artifacts no longer score as plain `fail`), skipped security tests no longer count as passes, the no-redirect handler is asserted, scenario-to-tests/calibration layout and no-skip markers are enforced, pytest children run with a sanitized environment and JUnit evidence is staged outside the child-writable directory, and the fake network no longer delegates to real clients or allows raw socket egress.
+- P2 reproducibility (PR #33): record ids are content-derived `uuid5` digests, `EVALUATOR_GIT_COMMIT` pins the evaluator commit in containers, and `pipeline/lock_env.py` stamps deterministic tool provenance atomically (probed image tools kept under `image_tool_versions`).
+- P3 robustness/SCA (PR #34): shared import-to-distribution mapping (`pipeline/importmap.py`), date-independent pip-audit pinning, case-insensitive vulnerability matching, SARIF coercion that records stage errors instead of aborting, resume validation of provider and Arm C parent digests, cross-scanner dedupe through one normalizer, unique CodeQL staged module names, the `not_run` status for partial-stage runs, CLI input guards, and a calibration gate that requires the vulnerable fixture to fail a security test with a version-stamped payload.
+- P4 sandbox hardening (PR #31) and P5 infra/docs (PR #30) are recorded above.
 
 ## Current calibration snapshot
 
