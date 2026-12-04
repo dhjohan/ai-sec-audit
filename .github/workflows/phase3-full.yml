@@ -14,12 +14,24 @@ on:
         description: Expected evaluation rows (present artifacts plus recorded missing ones)
         required: true
         default: "369"
+      zip_sha256:
+        description: Lowercase sha256 hex digest of the artifacts zip (required; the download is verified before unzip)
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   phase3-full:
     name: Full sandboxed evaluation
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 360
+    env:
+      RUN_ID: ${{ inputs.run_id }}
+      EXPECTED: ${{ inputs.expected_artifacts }}
+      EVALUATOR_GIT_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
 
@@ -27,24 +39,43 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Fetch raw artifacts zip
+      - name: Validate inputs
         env:
           ZIP_URL: ${{ inputs.artifacts_zip_url }}
+          ZIP_SHA256: ${{ inputs.zip_sha256 }}
+        run: |
+          set -e
+          echo "$RUN_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+            || { echo "run_id must be a 36-char UUID (8-4-4-4-12 lowercase hex)" >&2; exit 1; }
+          echo "$EXPECTED" | grep -Eq '^[0-9]+$' \
+            || { echo "expected_artifacts must be a positive integer" >&2; exit 1; }
+          echo "$ZIP_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
+            || { echo "zip_sha256 must be a 64-char lowercase hex digest" >&2; exit 1; }
+          test -n "$ZIP_URL" || { echo "artifacts_zip_url must not be empty" >&2; exit 1; }
+          echo "inputs OK: run_id=$RUN_ID expected_artifacts=$EXPECTED"
+
+      - name: Fetch and verify raw artifacts zip
+        env:
+          ZIP_URL: ${{ inputs.artifacts_zip_url }}
+          ZIP_SHA256: ${{ inputs.zip_sha256 }}
         run: |
           set -e
           curl -fsSL "$ZIP_URL" -o /tmp/artifacts.zip
+          ( cd /tmp && sha256sum artifacts.zip > artifacts.zip.sha256 )
+          test "$(cut -d' ' -f1 /tmp/artifacts.zip.sha256)" = "$ZIP_SHA256" \
+            || { echo "artifacts zip sha256 mismatch: expected $ZIP_SHA256, got $(cut -d' ' -f1 /tmp/artifacts.zip.sha256)" >&2; exit 1; }
+          echo "artifacts zip verified: $ZIP_SHA256"
           mkdir -p artifacts
           unzip -q /tmp/artifacts.zip -d artifacts
-          test -d "artifacts/runs/${{ inputs.run_id }}"
-          find "artifacts/runs/${{ inputs.run_id }}" -name manifest.json | wc -l
+          test -d "artifacts/runs/$RUN_ID"
+          find "artifacts/runs/$RUN_ID" -name manifest.json | wc -l
 
       - name: Build pinned eval image and run full evaluation
-        run: make eval EVAL_RUN_ID=${{ inputs.run_id }}
+        env:
+          EVAL_RUN_ID: ${{ inputs.run_id }}
+        run: make eval EVAL_RUN_ID="$EVAL_RUN_ID"
 
       - name: Verify full summary
-        env:
-          RUN_ID: ${{ inputs.run_id }}
-          EXPECTED: ${{ inputs.expected_artifacts }}
         run: |
           python - "results/evaluation_summary.json" <<'PY'
           import json
