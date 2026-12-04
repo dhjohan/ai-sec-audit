@@ -66,6 +66,8 @@ test: lock-env
 		-v $(CURDIR)/config:/workspace/config:ro \
 		-v $(CURDIR)/rules:/workspace/rules:ro \
 		-v $(CURDIR)/taxonomies:/workspace/taxonomies:ro \
+		-v $(CURDIR)/docker:/workspace/docker:ro \
+		-v $(CURDIR)/.github:/workspace/.github:ro \
 		-v $(CURDIR)/versions.lock.json:/workspace/versions.lock.json:ro \
 		ai-sec-eval:latest \
 		sh -c "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/workspace pytest -p no:cacheprovider /workspace/tests_harness -v --tb=short \

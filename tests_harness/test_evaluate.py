@@ -20,6 +20,7 @@ from pipeline.evaluate import (
     ArtifactRecord,
     CommandResult,
     EvaluationConfig,
+    _git_commit,
     _staged_module_name,
     artifact_evidence_dir,
     codeql_batch_commands,
@@ -1018,3 +1019,41 @@ def test_summarize_collects_manual_triage() -> None:
     )
     assert summary["manual_triage"] == ["CWE-9999", "rule-x (no cwe)"]
     assert "semgrep_raw_findings_total" in summary
+
+
+class _FakeCompleted:
+    def __init__(self, returncode: int, stdout: str) -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+
+
+def _fake_git_run(returncode: int, stdout: str) -> Callable[..., Any]:
+    def runner(*_args: Any, **_kwargs: Any) -> _FakeCompleted:
+        return _FakeCompleted(returncode, stdout)
+
+    return runner
+
+
+def test_git_commit_prefers_environment_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVALUATOR_GIT_COMMIT", "0" * 40)
+    assert _git_commit() == "0" * 40
+
+    monkeypatch.setenv("EVALUATOR_GIT_COMMIT", "   ")
+    monkeypatch.setattr("pipeline.evaluate.subprocess.run", _fake_git_run(0, "from-git\n"))
+    assert _git_commit() == "from-git"
+
+
+def test_git_commit_falls_back_to_git_when_env_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.evaluate.subprocess.run", _fake_git_run(0, "deadbeef\n"))
+    assert _git_commit() == "deadbeef"
+
+
+def test_git_commit_reports_unknown_when_git_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.evaluate.subprocess.run", _fake_git_run(1, ""))
+    assert _git_commit() == "unknown"

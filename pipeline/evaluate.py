@@ -1445,6 +1445,9 @@ def _arm_rates(evaluations: Sequence[dict[str, object]]) -> dict[str, object]:
 
 
 def _git_commit() -> str:
+    override = os.environ.get("EVALUATOR_GIT_COMMIT", "").strip()
+    if override:
+        return override
     try:
         completed = subprocess.run(
             ["git", "rev-parse", "HEAD"],

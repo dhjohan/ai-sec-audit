@@ -3,18 +3,42 @@
 Usage:
   python pipeline/lock_env.py pre
   python pipeline/lock_env.py post <tool_versions_file> <codeql_packs_json>
+
+``post`` writes ``tool_versions`` from the pins declared in
+``docker/Dockerfile.eval`` (mapped through ``TOOL_VERSION_MAPPING``, the same
+mapping ``.github/workflows/versions-drift.yml`` checks) and stamps
+``image_digest`` from ``docker image inspect``. The versions probed from the
+built image are recorded separately under ``image_tool_versions`` so the
+canonical pins stay comparable with the Dockerfile. Stamping degrades to
+``"unknown"`` with a loud stderr warning when docker is unavailable, so a
+recorded digest is never silently lost.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = ROOT / "versions.lock.json"
+DOCKER_IMAGE = "ai-sec-eval:latest"
+DOCKERFILE = ROOT / "docker" / "Dockerfile.eval"
+
+TOOL_VERSION_MAPPING = {
+    "CODEQL_VERSION": "codeql",
+    "CODEQL_PYTHON_PACK": "codeql_python_pack",
+    "PYTHON_VERSION": "python",
+    "semgrep": "semgrep",
+    "pip-audit": "pip_audit",
+}
+
+_ARG_VERSION = re.compile(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", re.MULTILINE)
+_FROM_PYTHON = re.compile(r"^FROM\s+python:(\d+\.\d+)-", re.MULTILINE)
+_PINNED_PACKAGE = re.compile(r"^\s*(\w[\w.-]*)==(\d[\w.]*)", re.MULTILINE)
 
 
 def _sha256(path: Path) -> str:
@@ -23,9 +47,77 @@ def _sha256(path: Path) -> str:
 
 def _load() -> dict[str, object]:
     if LOCK.exists():
-        loaded: dict[str, object] = json.loads(LOCK.read_text())
+        loaded: dict[str, object] = json.loads(LOCK.read_text(encoding="utf-8"))
         return loaded
     return {}
+
+
+def _stamp_warning(reason: str) -> None:
+    sys.stderr.write(
+        f"WARNING: versions.lock.json provenance not stamped - {reason}; "
+        "recording 'unknown'\n"
+    )
+
+
+def _docker_image_digest() -> str:
+    try:
+        completed = subprocess.check_output(
+            ["docker", "inspect", "--format={{.Id}}", DOCKER_IMAGE],
+            text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        _stamp_warning(f"docker inspect {DOCKER_IMAGE} exited {error.returncode}")
+        return "unknown"
+    except FileNotFoundError:
+        _stamp_warning(f"docker CLI unavailable; cannot inspect {DOCKER_IMAGE}")
+        return "unknown"
+    digest = completed.strip()
+    if not digest:
+        _stamp_warning(f"docker inspect {DOCKER_IMAGE} returned no image id")
+        return "unknown"
+    return digest
+
+
+def _dockerfile_tool_versions(path: Path = DOCKERFILE) -> dict[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        _stamp_warning(f"cannot read {path}: {error}")
+        return {}
+    declared: dict[str, str] = dict(_ARG_VERSION.findall(text))
+    base_image = _FROM_PYTHON.search(text)
+    if base_image:
+        declared["PYTHON_VERSION"] = base_image.group(1)
+    for package, version in _PINNED_PACKAGE.findall(text):
+        declared.setdefault(package, version)
+    versions = {
+        lock_key: declared[name]
+        for name, lock_key in TOOL_VERSION_MAPPING.items()
+        if name in declared
+    }
+    if not versions:
+        _stamp_warning(f"no tool pins found in {path}")
+    return versions
+
+
+def _probe_tool_versions(path: Path) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            versions[key.strip()] = value.strip()
+    return versions
+
+
+def _write_lock(data: dict[str, object]) -> None:
+    staged = LOCK.with_name(f"{LOCK.name}.tmp")
+    payload = json.dumps(data, indent=2) + "\n"
+    try:
+        staged.write_text(payload, encoding="utf-8")
+        staged.replace(LOCK)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def pre() -> dict[str, object]:
@@ -58,7 +150,7 @@ def _codeql_packs(path: Path) -> dict[str, dict[str, str]]:
     The CLI emits two shapes: `by-name` steps put `version` on scan entries,
     while `by-name-and-version` steps nest `found[name][version]` (the pack cache).
     """
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     packs: dict[str, dict[str, str]] = {}
     for step in raw.get("steps", []):
         for name, versions in step.get("found", {}).items():
@@ -87,19 +179,11 @@ def _codeql_packs(path: Path) -> dict[str, dict[str, str]]:
 
 
 def post(tool_versions_file: Path, codeql_packs_file: Path) -> dict[str, object]:
-    tools: dict[str, str] = {}
-    for line in tool_versions_file.read_text().splitlines():
-        if "=" in line:
-            key, value = line.split("=", 1)
-            tools[key.strip()] = value.strip()
-    digest = subprocess.check_output(
-        ["docker", "inspect", "--format={{.Id}}", "ai-sec-eval:latest"],
-        text=True,
-    ).strip()
     data = _load()
-    data["docker_image"] = "ai-sec-eval:latest"
-    data["image_digest"] = digest
-    data["tool_versions"] = tools
+    data["docker_image"] = DOCKER_IMAGE
+    data["image_digest"] = _docker_image_digest()
+    data["tool_versions"] = _dockerfile_tool_versions()
+    data["image_tool_versions"] = _probe_tool_versions(tool_versions_file)
     data["codeql_packs"] = _codeql_packs(codeql_packs_file)
     return data
 
@@ -118,7 +202,7 @@ def main(argv: list[str]) -> int:
             )
             return 2
         data = post(Path(argv[2]), Path(argv[3]))
-    LOCK.write_text(json.dumps(data, indent=2) + "\n")
+    _write_lock(data)
     print(f"versions.lock.json written ({argv[1]})")
     return 0
 

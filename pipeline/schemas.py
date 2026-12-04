@@ -2,6 +2,17 @@
 
 Everything here is deterministic and JSON-serialisable so run manifests can be
 version-stamped and compared across experiments.
+
+Record identifiers are content-derived: ``NormalizedFinding.id`` and
+``ArtifactEvaluation.artifact_id`` are ``uuid5`` digests of the stable content of
+the record instead of random UUIDs, so an identical rerun produces
+byte-identical records. A few fields stay volatile by nature and are excluded
+when two runs are byte-compared: ``RunManifest.timestamp``,
+``RunManifest.run_id``, ``RunManifest.total_duration_ms``,
+``ArtifactEvaluation.{semgrep,codeql,pip_audit,pytest}_duration_ms``, and the
+``generated_at`` plus per-stage duration values emitted by
+``pipeline/evaluate.py``. They are documented here rather than restructured out
+of the models.
 """
 
 from __future__ import annotations
@@ -12,10 +23,10 @@ from datetime import UTC, datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
-from uuid import UUID, uuid4
+from typing import Any, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class OWASPTop10_2025(str, Enum):
@@ -51,10 +62,16 @@ class Severity(str, Enum):
     INFO = "info"
 
 
+def _content_id(*parts: object) -> UUID:
+    """Derive a stable UUID from ordered record content (``None`` renders empty)."""
+    payload = "|".join("" if part is None else str(part) for part in parts)
+    return uuid5(NAMESPACE_URL, payload)
+
+
 class NormalizedFinding(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    id: UUID = Field(default_factory=uuid4)
+    id: UUID | None = None
     rule_id: str
     owasp_category: OWASPTop10_2025
     severity: Severity
@@ -63,6 +80,22 @@ class NormalizedFinding(BaseModel):
     line_end: int
     message: str
     cwe_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_content_id(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("id") is not None:
+            return data
+        values = dict(data)
+        values["id"] = _content_id(
+            values.get("rule_id"),
+            values.get("file_path"),
+            values.get("line_start"),
+            values.get("line_end"),
+            values.get("cwe_id"),
+            values.get("message"),
+        )
+        return values
 
 
 class PromptSpec(BaseModel):
@@ -124,7 +157,7 @@ class CorpusScenario(BaseModel):
 class ArtifactEvaluation(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    artifact_id: UUID = Field(default_factory=uuid4)
+    artifact_id: UUID | None = None
     artifact_sha256: str
     artifact_path: str
     language: str = "python"
@@ -137,6 +170,17 @@ class ArtifactEvaluation(BaseModel):
     security_pass: bool = False
     joint_pass: bool = False
     status: str = "pass"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_content_id(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("artifact_id") is not None:
+            return data
+        values = dict(data)
+        values["artifact_id"] = _content_id(
+            f"artifact:{values.get('artifact_sha256', '')}"
+        )
+        return values
 
 
 class RunManifest(BaseModel):
