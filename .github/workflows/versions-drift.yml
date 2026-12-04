@@ -1,0 +1,85 @@
+name: Versions Drift
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: Compare Dockerfile tool pins to versions.lock.json
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tool_versions against docker/Dockerfile.eval
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          DOCKERFILE = Path("docker/Dockerfile.eval")
+          LOCK = Path("versions.lock.json")
+
+          text = DOCKERFILE.read_text(encoding="utf-8")
+          lock = json.loads(LOCK.read_text(encoding="utf-8"))
+
+          declared = {}
+          for name, default in re.findall(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", text, re.MULTILINE):
+              declared[name] = default
+          base_image = re.search(r"^FROM\s+python:(\d+\.\d+)-", text, re.MULTILINE)
+          if base_image:
+              declared["PYTHON_VERSION"] = base_image.group(1)
+          for package, version in re.findall(r"^\s*(\w[\w.-]*)==(\d[\w.]*)", text, re.MULTILINE):
+              declared.setdefault(package, version)
+
+          mapping = {
+              "CODEQL_VERSION": "codeql",
+              "CODEQL_PYTHON_PACK": "codeql_python_pack",
+              "PYTHON_VERSION": "python",
+              "semgrep": "semgrep",
+              "pip-audit": "pip_audit",
+          }
+
+          tool_versions = lock.get("tool_versions")
+          if not isinstance(tool_versions, dict) or not tool_versions:
+              print("versions.lock.json has no tool_versions yet; drift check skipped")
+              raise SystemExit(0)
+
+          image_digest = lock.get("image_digest")
+          if not image_digest or image_digest == "unknown":
+              print("image_digest not recorded on this host; image digest comparison skipped")
+          else:
+              print(f"image_digest recorded ({image_digest}): machine-local, not compared")
+
+          mismatches = []
+          for declared_name, lock_key in mapping.items():
+              if declared_name not in declared:
+                  continue
+              expected = declared[declared_name]
+              actual = tool_versions.get(lock_key)
+              if actual is None:
+                  mismatches.append(
+                      f"{lock_key}: missing from tool_versions; docker/Dockerfile.eval declares {expected!r}"
+                  )
+              elif expected not in str(actual):
+                  mismatches.append(
+                      f"{lock_key}: tool_versions has {actual!r}; docker/Dockerfile.eval declares {expected!r}"
+                  )
+
+          for mismatch in mismatches:
+              print(f"ERROR: {mismatch}", file=sys.stderr)
+          if mismatches:
+              raise SystemExit(1)
+          print("tool_versions match the docker/Dockerfile.eval declarations")
+          PY

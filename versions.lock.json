@@ -2,5 +2,12 @@
   "sandbox_template_requirements_lock_sha256": "2445147d82a7a87d7ea81a87d7e5a38ee78bc9fbc70728a4813b03038e290d46",
   "semgrep_rules_sha256": "4ff3f3521c47f3df88f75fa221236075aaa6b2b7fc844b729ac7642d48d41c70",
   "semgrep_rules_count": 6,
-  "fastapi_custom_rules_sha256": "04bf2d67a6fbd23e06f788c5d2fcd504eeeae390b7a53519e9aa56e49757002e"
+  "fastapi_custom_rules_sha256": "04bf2d67a6fbd23e06f788c5d2fcd504eeeae390b7a53519e9aa56e49757002e",
+  "tool_versions": {
+    "python": "3.12",
+    "semgrep": "1.187.0",
+    "pip_audit": "2.8.0",
+    "codeql": "2.27.6",
+    "codeql_python_pack": "codeql/python-queries@1.7.2"
+  }
 }
