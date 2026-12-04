@@ -177,12 +177,12 @@ EVAL_CONTAINER_SMOKE := phase3-eval-smoke
 
 eval: build-eval-image
 	@mkdir -p $(CURDIR)/results
-	@chmod 777 $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results || true
 	docker run --name $(EVAL_CONTAINER_EVAL) \
 		--read-only \
 		--tmpfs /tmp:rw,size=512m \
 		--cap-drop=ALL \
-		--memory=4g \
+		--memory=8g \
 		--cpus=2 \
 		--workdir /workspace \
 		-v $(CURDIR):/workspace:ro \
@@ -215,7 +215,7 @@ eval: build-eval-image
 
 eval-smoke: build-eval-image
 	@mkdir -p $(CURDIR)/results
-	@chmod 777 $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results || true
 	docker run --name $(EVAL_CONTAINER_SMOKE) \
 		--network=none \
 		--read-only \
