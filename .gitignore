@@ -229,5 +229,6 @@ artifacts/*
 results/evaluation/
 sandbox_template/sandbox.db
 sandbox_template/test_sandbox.db
+sandbox_template/app/generated_endpoint.py
 /tmp/
 

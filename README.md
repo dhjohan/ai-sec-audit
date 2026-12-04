@@ -93,16 +93,15 @@ The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw arti
 
 To evaluate a full run in CI without ever committing raw artifacts, dispatch the `Phase 3 Full Evaluation` workflow with the run id and a URL to a zip of the `artifacts/` tree (for example a private release asset). The workflow downloads the zip, runs `make eval`, verifies the summary totals, and uploads the results as a workflow artifact. Locally with Docker, `make eval EVAL_RUN_ID=<run-id>` does the same.
 
-Evidence lands under `results/`:
+Evidence lands under `results/` on the host. Inside the container the
+evaluator writes `<output_root>/evidence/...` and `<output_root>/evaluations.jsonl`;
+`make eval` copies that tree out, so the host path has no run-id level:
 
 ```text
-results/evaluation/<run-id>/evidence/<target>/<arm>/<prompt>/junit.xml|semgrep.sarif|sca.json
-results/evaluation/<run-id>/evidence/<target>/<arm>/codeql/codeql_batch.sarif
-results/evaluation/<run-id>/evaluations.jsonl
+results/evaluation/evidence/<target>/<arm>/<prompt>/junit.xml|semgrep.sarif|sca.json
+results/evaluation/evidence/<target>/<arm>/codeql/codeql_batch.sarif
+results/evaluation/evaluations.jsonl
 results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
-
-`results/evaluation/` (the evidence tree) is gitignored and produced per run;
-`results/evaluation_summary.json` is the committed aggregate.
 ```
 
 `results/evaluation/` (the evidence tree) is gitignored and produced per run;
@@ -112,8 +111,9 @@ Evaluation reads raw artifacts and corpus tests as read-only inputs and never mo
 
 ## Reproducibility and offline guarantees
 
-- Pinned Python/tool versions are recorded in `versions.lock.json`.
+- Pinned Python/tool versions are recorded in `versions.lock.json`: the `tool_versions` keys mirror the pins declared in `docker/Dockerfile.eval`.
 - CI recompiles the Linux lockfile and diffs it.
+- The `Versions Drift` workflow compares the `docker/Dockerfile.eval` pins against `versions.lock.json` and fails on real drift; it skips `image_digest` (machine-local) and exits 0 while `tool_versions` is absent.
 - The Docker eval gate runs with `--network=none`, a read-only root, dropped capabilities, and memory/CPU caps.
 - CodeQL uses the pinned `codeql/python-queries@1.7.2` spec.
 - Raw run payloads are not committed; manifests record SHA-256 hashes for prompts, artifacts, and raw responses.

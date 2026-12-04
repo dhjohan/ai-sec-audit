@@ -71,6 +71,11 @@
   is the only supported resolution path.
 - `make codeql-offline` proves the pinned spec resolves as `evaluser` with no network
   and a read-only root.
+- The full-evaluation exception: `make eval` intentionally keeps the default bridge
+  network and a `--tmpfs /tmp:rw,size=512m` because the SCA stage (pip-audit plus the
+  PyPI slopsquatting check) needs outbound access. Every other eval entrypoint
+  (`make eval-smoke`, `make test`, `make lint`, `make typecheck`, `make codeql-offline`)
+  stays `--read-only --network=none`. Do not "fix" `make eval` to `--network=none`.
 
 ## Git Workflow & Hygiene
 

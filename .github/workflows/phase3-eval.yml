@@ -2,16 +2,23 @@ name: Phase 3 Evaluate
 
 on:
   push:
-    branches: [main, "feat/phase3-evaluator"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   phase3-eval:
     name: Phase 3 offline smoke evaluation
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
+    env:
+      EVALUATOR_GIT_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
 

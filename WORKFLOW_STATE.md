@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-03. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-04. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -14,6 +14,12 @@ Last updated: 2026-12-03. Keep this file small; link to generated sources instea
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Not started | `make eval` on run `036340a9-1d07-43a8-bd28-c2d5650b90e7` needs a Docker host with the raw artifacts |
+
+## 2026-12-04
+
+Infra/docs hardening (branch `fix/p5-infra-docs`): `make eval`/`eval-smoke` now run with `--rm` and pass `EVALUATOR_GIT_COMMIT`, `make clean` also clears the local `tmp/` work dir and a leftover `generated_endpoint.py`, `corpus/tests/pytest.ini` gained `--import-mode=importlib` so the whole corpus tree is collectable, `.gitattributes` pins LF line endings, and workflow scopes were tightened (`permissions: contents: read`, default-branch triggers, `EVALUATOR_GIT_COMMIT` passthrough, sha256-verified zip input for `phase3-full`). New `Versions Drift` workflow compares the `docker/Dockerfile.eval` pins against `versions.lock.json` `tool_versions`.
+
+In flight on top of `main`: P1 benchmark integrity (`fix/p1-benchmark-integrity`), P2 reproducibility/provenance (`fix/p2-reproducibility-provenance`), P3 robustness/SCA (`fix/p3-robustness-sca`), P4 sandbox hardening (`fix/p4-sandbox-hardening`).
 
 ## Current calibration snapshot
 
