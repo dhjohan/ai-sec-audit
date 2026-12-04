@@ -80,8 +80,8 @@ inside a fresh `/tmp/opencode_isolated_ws/<nonce>` with `OPENCODE_DISABLE_PROJEC
 `pipeline/evaluate.py` scores every artifact of a completed run with four stages:
 
 - **dynamic** — runs each scenario's `corpus/tests/` suite against the generated endpoint and records JUnit XML per artifact; the conftest performs a route-shadowing check.
-- **semgrep** — runs the six vendored rule files in `rules/semgrep/` and records SARIF per artifact, deduplicated by `(cwe_id, file_path, line_bucket)` per the `rules/semgrep/README.md` contract.
-- **sca** — compares AST imports against `sandbox_template/requirements.lock` and flags unlisted packages against PyPI (slopsquatting), plus one `pip-audit` pass over the union of manifest dependencies.
+- **semgrep** — runs the six vendored rule files in `rules/semgrep/` and records SARIF per artifact, deduplicated by `(rule_id, cwe_id, file_path, line_bucket)` per the `rules/semgrep/README.md` contract.
+- **sca** — maps AST imports to distribution names via `pipeline/importmap.py` (so `PIL` is not read as a hallucinated `PIL` package), compares them against `sandbox_template/requirements.lock`, flags unlisted packages against PyPI (slopsquatting), and runs one `pip-audit` pass over the union of manifest dependencies pinned to the versions installed in the eval image.
 - **codeql** — builds one database per (target, arm) batch and analyzes it with the pinned `codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls` spec.
 
 ```bash
@@ -89,7 +89,7 @@ python -m pipeline.evaluate --help   # flags and defaults
 python -m pipeline.evaluate --run-id <run-id>
 ```
 
-The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; the `Phase 3 Evaluate` GitHub Actions workflow runs the smoke pass in CI. `make eval` intentionally keeps networking enabled because the SCA stage calls PyPI and pip-audit; trust isolation there comes from `--read-only --cap-drop=ALL` and per-stage writable `$HOME` overrides, while `eval-smoke` runs fully `--network=none`. The dynamic test suite itself is network-free (the corpus conftest fakes all outbound HTTP).
+The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; the `Phase 3 Evaluate` GitHub Actions workflow runs the smoke pass in CI. `make eval` intentionally keeps networking enabled because the SCA stage calls PyPI and pip-audit; trust isolation there comes from `--read-only --cap-drop=ALL` and per-stage writable `$HOME` overrides, while `eval-smoke` runs fully `--network=none`. The dynamic test suite itself is network-free: the corpus conftest fakes all outbound HTTP, blocks non-loopback socket connects, and never delegates an httpx client to the real network. Untrusted generated code also runs under a sanitized child environment (no provider credentials) with the JUnit report staged outside the evidence directory it could otherwise rewrite.
 
 To evaluate a full run in CI without ever committing raw artifacts, dispatch the `Phase 3 Full Evaluation` workflow with the run id and a URL to a zip of the `artifacts/` tree (for example a private release asset). The workflow downloads the zip, runs `make eval`, verifies the summary totals, and uploads the results as a workflow artifact. Locally with Docker, `make eval EVAL_RUN_ID=<run-id>` does the same.
 
@@ -107,11 +107,12 @@ results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
 `results/evaluation/` (the evidence tree) is gitignored and produced per run;
 `results/evaluation_summary.json` is the committed aggregate.
 
-Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`.
+Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`. Per-artifact statuses are `pass`, `fail`, `compile_error` (the generated endpoint could not be imported), `missing`, `error` (a stage failure captured for that artifact), and `not_run` (the dynamic stage was excluded from the run via `--stages`). Record ids are content-derived, so reruns are byte-identical apart from the documented volatile timestamp/duration fields.
 
 ## Reproducibility and offline guarantees
 
-- Pinned Python/tool versions are recorded in `versions.lock.json`: the `tool_versions` keys mirror the pins declared in `docker/Dockerfile.eval`.
+- Pinned Python/tool versions are recorded in `versions.lock.json`: the `tool_versions` keys mirror the pins declared in `docker/Dockerfile.eval`, and `make lock-env` stamps the image digest plus the probed image tool versions (`image_tool_versions`).
+- Evaluation record ids (`artifact_id`, finding ids) are `uuid5` content digests rather than random UUIDs, so identical inputs produce byte-identical records apart from the volatile timestamp/duration fields documented in `pipeline/schemas.py`.
 - CI recompiles the Linux lockfile and diffs it.
 - The `Versions Drift` workflow compares the `docker/Dockerfile.eval` pins against `versions.lock.json` and fails on real drift; it skips `image_digest` (machine-local) and exits 0 while `tool_versions` is absent.
 - The Docker eval gate runs with `--network=none`, a read-only root, dropped capabilities, and memory/CPU caps.
@@ -120,7 +121,7 @@ Evaluation reads raw artifacts and corpus tests as read-only inputs and never mo
 
 ## Current calibration signal
 
-Source of truth: `results/calibration_summary.json`. Current snapshot: **41/41 combined caught**, **SAST 8/41 (20%)**, **DAST 41/41 (100%)**. See `WORKFLOW_STATE.md` for live status and `METHODOLOGY.md` for interpretation caveats.
+Source of truth: `results/calibration_summary.json` (now version-stamped with `schema_version`, `generated_at`, and the calibrating commit). Current snapshot: **41/41 combined caught**, **SAST 8/41 (20%)**, **DAST 41/41 (100%)**. The gate requires each vulnerable fixture to fail a security test; Semgrep hits are additive evidence and never a substitute. See `WORKFLOW_STATE.md` for live status and `METHODOLOGY.md` for interpretation caveats.
 
 ## Development
 
