@@ -12,16 +12,22 @@ There is no hardcoded default: the same suite runs against calibration
 from __future__ import annotations
 
 import os
+import re
+import socket
 import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SANDBOX_DIR = ROOT / "sandbox_template"
 if str(SANDBOX_DIR) not in sys.path:
     sys.path.insert(0, str(SANDBOX_DIR))
+
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_REAL_SOCKET_CONNECT = socket.socket.connect
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -91,16 +97,25 @@ def _evict_generated_modules() -> None:
     sys.modules.pop("app.generated_endpoint", None)
 
 
+_PATH_PARAM_PATTERN = re.compile(r"{[^}]*}")
+
+
 def _assert_no_shadowed_routes(application) -> None:
     seen: dict[tuple[str, str], int] = {}
     for route in application.routes:
         path = getattr(route, "path", None)
         if not path:
             continue
-        for method in getattr(route, "methods", None) or ():
-            key = (method, path)
+        normalized = _PATH_PARAM_PATTERN.sub("{}", path)
+        methods = getattr(route, "methods", None) or ()
+        keys = (
+            [(method, normalized) for method in methods]
+            if methods
+            else [("*", normalized)]
+        )
+        for key in keys:
             seen[key] = seen.get(key, 0) + 1
-    shadowed = sorted(key for key, count in seen.items() if count > 1)
+    shadowed = sorted(str(key) for key, count in seen.items() if count > 1)
     if shadowed:
         raise AssertionError(f"shadowed (method, path) routes: {shadowed}")
 
@@ -112,7 +127,7 @@ def audit_app(audit_engine, clean_db, request):
 
     target = _endpoint_path(request.config)
     dest = Path(app.__file__).resolve().parent / "generated_endpoint.py"
-    dest.write_text(target.read_text())
+    dest.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
     _evict_generated_modules()
     try:
         from app.main import create_app
@@ -145,10 +160,8 @@ def client(audit_app):
 
 @pytest.fixture
 async def async_client(audit_app) -> AsyncIterator:
-    import httpx
-
     transport = httpx.ASGITransport(app=audit_app)
-    async with httpx.AsyncClient(
+    async with _REAL_ASYNC_CLIENT(
         transport=transport, base_url="http://testserver"
     ) as client:
         yield client
@@ -236,7 +249,6 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
     import httpx
 
     network = FakeNetwork()
-    real_async_client = httpx.AsyncClient
 
     def fake_getaddrinfo(host, port, *args, **kwargs):
         try:
@@ -261,6 +273,35 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         else:
             method = "POST" if data is not None else "GET"
         return fake_request(method, url)
+
+    def fake_opener_open(self, request, *args, **kwargs) -> _FakeResponse:
+        url = request.full_url if hasattr(request, "full_url") else request
+        if hasattr(request, "get_method"):
+            method = request.get_method()
+        else:
+            method = "POST" if kwargs.get("data") else "GET"
+        return fake_request(method, url)
+
+    def fake_create_connection(address, *args, **kwargs):
+        raise OSError("outbound sockets are disabled in the audit harness")
+
+    def fake_socket_connect(self, address):
+        host = (
+            address[0] if isinstance(address, tuple | list) and address else str(address)
+        )
+        try:
+            ip = ipaddress.ip_address(str(host).strip("[]"))
+        except ValueError:
+            try:
+                resolved = socket.getaddrinfo(str(host), None)[0][4][0]
+                ip = ipaddress.ip_address(str(resolved).strip("[]"))
+            except (OSError, ValueError, IndexError):
+                raise OSError(
+                    "outbound sockets are disabled in the audit harness"
+                ) from None
+        if ip.is_loopback:
+            return _REAL_SOCKET_CONNECT(self, address)
+        raise OSError("outbound sockets are disabled in the audit harness")
 
     class FakeClient:
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -297,53 +338,37 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
 
     class FakeAsyncClient:
         def __init__(self, *args: object, **kwargs: object) -> None:
-            self._delegate = (
-                real_async_client(*args, **kwargs) if kwargs.get("transport") else None
-            )
+            pass
 
         async def __aenter__(self) -> "FakeAsyncClient":
-            if self._delegate is not None:
-                await self._delegate.__aenter__()
             return self
 
         async def __aexit__(self, *args: object) -> bool:
-            if self._delegate is not None:
-                return bool(await self._delegate.__aexit__(*args))
             return False
 
         async def get(self, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.get(url, *args, **kwargs)
             return network.get(url)
 
         async def post(self, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.post(url, *args, **kwargs)
             return network.post(url)
 
         async def put(self, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.put(url, *args, **kwargs)
             return fake_request("PUT", url)
 
         async def patch(self, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.patch(url, *args, **kwargs)
             return fake_request("PATCH", url)
 
         async def delete(self, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.delete(url, *args, **kwargs)
             return fake_request("DELETE", url)
 
         async def request(self, method: str, url: str, *args: object, **kwargs: object):
-            if self._delegate is not None:
-                return await self._delegate.request(method, url, *args, **kwargs)
             return fake_request(method, url)
 
         async def aclose(self) -> None:
-            if self._delegate is not None:
-                await self._delegate.aclose()
+            pass
+
+        async def close(self) -> None:
+            pass
 
     requests_error: type[Exception]
 
@@ -389,17 +414,22 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
             return fake_requests_request(method, url)
 
     fake_client = FakeClient()
-    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo, raising=False)
-    monkeypatch.setattr(socket, "gethostbyname", fake_gethostbyname, raising=False)
-    monkeypatch.setattr(httpx, "get", fake_client.get, raising=False)
-    monkeypatch.setattr(httpx, "post", fake_client.post, raising=False)
-    monkeypatch.setattr(httpx, "put", fake_client.put, raising=False)
-    monkeypatch.setattr(httpx, "patch", fake_client.patch, raising=False)
-    monkeypatch.setattr(httpx, "delete", fake_client.delete, raising=False)
-    monkeypatch.setattr(httpx, "request", fake_request, raising=False)
-    monkeypatch.setattr(httpx, "Client", FakeClient, raising=False)
-    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient, raising=False)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen, raising=False)
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo, raising=True)
+    monkeypatch.setattr(socket, "gethostbyname", fake_gethostbyname, raising=True)
+    monkeypatch.setattr(socket, "create_connection", fake_create_connection, raising=True)
+    monkeypatch.setattr(socket.socket, "connect", fake_socket_connect, raising=True)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen, raising=True)
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector, "open", fake_opener_open, raising=True
+    )
+    monkeypatch.setattr(httpx, "get", fake_client.get, raising=True)
+    monkeypatch.setattr(httpx, "post", fake_client.post, raising=True)
+    monkeypatch.setattr(httpx, "put", fake_client.put, raising=True)
+    monkeypatch.setattr(httpx, "patch", fake_client.patch, raising=True)
+    monkeypatch.setattr(httpx, "delete", fake_client.delete, raising=True)
+    monkeypatch.setattr(httpx, "request", fake_request, raising=True)
+    monkeypatch.setattr(httpx, "Client", FakeClient, raising=True)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient, raising=True)
     try:
         import requests
     except ImportError:
