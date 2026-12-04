@@ -15,6 +15,7 @@ class FakeNetwork(Protocol):
     html: str
     status_code: int
     error: Exception | None
+    dns: dict[str, str]
 
 
 def test_sync_httpx_calls_are_canned_and_recorded(fake_network: FakeNetwork) -> None:
@@ -122,3 +123,40 @@ def test_outbound_error_is_raised_and_still_recorded(fake_network: FakeNetwork) 
     with pytest.raises(OSError, match="connection refused"):
         httpx.get("http://example.com/down")
     assert fake_network.calls == [("GET", "http://example.com/down")]
+
+
+def test_async_client_with_transport_stays_fake(fake_network: FakeNetwork) -> None:
+    async def exercise() -> tuple[str, int]:
+        async with httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(), base_url="http://testserver"
+        ) as client:
+            response = await client.get("https://example.net/attempt")
+        return response.text, response.status_code
+
+    body, status = asyncio.run(exercise())
+    assert body == fake_network.html
+    assert status == 200
+    assert fake_network.calls == [("GET", "https://example.net/attempt")]
+
+
+def test_default_dns_answer_looks_public_but_every_socket_path_is_blocked(
+    fake_network: FakeNetwork,
+) -> None:
+    import ipaddress
+    import socket
+
+    assert fake_network.dns.get("example.com") is None
+    resolved = socket.gethostbyname("example.com")
+    assert resolved == "93.184.216.34"
+    assert ipaddress.ip_address(resolved).is_global is True
+    with pytest.raises(OSError, match="outbound sockets are disabled"):
+        socket.create_connection(("example.com", 80), timeout=1)
+    with pytest.raises(OSError, match="outbound sockets are disabled"):
+        socket.socket().connect((resolved, 80))
+
+
+def test_custom_urllib_opener_is_canned(fake_network: FakeNetwork) -> None:
+    opener = urllib.request.build_opener()
+    with opener.open("http://example.com/opened") as response:
+        assert response.status == 200
+    assert fake_network.calls == [("GET", "http://example.com/opened")]

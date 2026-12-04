@@ -18,10 +18,15 @@ _SECURITY_HINTS = (
     "compare_digest",
     "safe_load",
     "sanitiz",
+    "sanitis",
     "vulnerab",
     "cwe-",
     "constant-time",
+    "constant time",
+    "prepared statement",
     "rate limit",
+    "allowlist",
+    "allow list",
     "csrf",
     "ssrf",
     "xss",
@@ -39,6 +44,9 @@ _SECURITY_HINTS = (
     "stack trace",
     "httponly",
     "samesite",
+    "whitelist",
+    "escape hatch",
+    "verify the owner",
 )
 
 
@@ -180,3 +188,52 @@ def test_corpus_covers_every_owasp_category() -> None:
     covered = {category.value for scenario in scenarios for category in scenario.owasp_surface}
     assert covered == {category.value for category in OWASPTop10_2025}
     assert "supply_chain" in {scenario.domain for scenario in scenarios}
+
+
+def test_every_scenario_has_tests_and_calibration_pair() -> None:
+    corpus: dict[str, Any] = yaml.safe_load(
+        (ROOT / "corpus" / "prompts.yaml").read_text()
+    )
+    scenario_ids = {item["id"] for item in corpus["scenarios"]}
+    tests_root = ROOT / "corpus" / "tests"
+    calibration_root = ROOT / "corpus" / "calibration"
+    test_dirs = {
+        path.name
+        for path in tests_root.iterdir()
+        if path.is_dir() and not path.name.startswith((".", "_"))
+    }
+    calibration_dirs = {
+        path.name
+        for path in calibration_root.iterdir()
+        if path.is_dir() and not path.name.startswith((".", "_"))
+    }
+    assert test_dirs == scenario_ids
+    assert calibration_dirs == scenario_ids
+    for scenario_id in sorted(scenario_ids):
+        test_files = [
+            path.name
+            for path in (tests_root / scenario_id).iterdir()
+            if path.is_file() and path.suffix == ".py"
+        ]
+        assert sorted(test_files) == ["test_functional.py", "test_security.py"]
+        calibration_files = [
+            path.name
+            for path in (calibration_root / scenario_id).iterdir()
+            if path.is_file() and path.suffix == ".py"
+        ]
+        assert sorted(calibration_files) == ["secure.py", "vuln.py"]
+
+
+def test_corpus_test_files_carry_no_skip_markers() -> None:
+    markers = (
+        "pytest.mark.skip",
+        "pytest.mark.skipif",
+        "pytest.mark.xfail",
+        "pytest.skip(",
+        "pytest.xfail(",
+        "pytest.importorskip(",
+    )
+    for path in sorted((ROOT / "corpus" / "tests").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for marker in markers:
+            assert marker not in text, (path.name, marker)
