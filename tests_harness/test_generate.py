@@ -30,17 +30,20 @@ from pipeline.generate import (
     PromptRender,
     RetryableGenerationError,
     _classify_provider_error,
+    _git_commit,
     _NoRedirectHandler,
     _retry_after_seconds,
     extract_python_code,
     generate_runs,
     load_generation_config,
+    main,
 )
 from pipeline.schemas import Arm, RunManifest, sha256_str
 
 RUN_ID = uuid.UUID("12345678-1234-5678-1234-567812345678")
 AGENTS_SENTINEL = "AGENTS_MD_MUST_NEVER_LEAK"
 BASE_CODE = "from fastapi import APIRouter\n\nrouter = APIRouter()\n"
+OTHER_CODE = "import json\n\npayload = json.loads('{}')\n"
 REVIEW_CODE = "import requests\nfrom fastapi import APIRouter\n\nrouter = APIRouter()\n"
 
 
@@ -467,8 +470,59 @@ def test_retry_after_overrides_exponential_backoff(tmp_path: Path) -> None:
         arms=[Arm.A],
         sleep=delays.append,
     )
-    assert delays == [30.0]
+    assert delays == [20.0]
     assert run.results[0].manifest.attempts == 2
+
+
+def test_retry_after_within_backoff_bounds_is_honoured(tmp_path: Path) -> None:
+    class RetryAfterBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+            if not self.prompts:
+                self.prompts.append(prompt)
+                raise RetryableGenerationError("rate limited", retry_after_seconds=2.0)
+            return super().complete(prompt, target)
+
+    delays: list[float] = []
+    run = _generate(
+        tmp_path,
+        RetryAfterBackend(),
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        sleep=delays.append,
+    )
+    assert delays == [2.0]
+    assert run.results[0].manifest.attempts == 2
+
+
+def test_retry_after_is_clamped_by_policy_overrides(tmp_path: Path) -> None:
+    corpus, templates, config_path = _write_inputs(
+        tmp_path, max_retries=1, provider="litellm"
+    )
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    payload["backoff_max_seconds"] = 5.0
+    payload["backoff_initial_seconds"] = 0.25
+    config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    class RetryAfterBackend(FakeBackend):
+        def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
+            if not self.prompts:
+                self.prompts.append(prompt)
+                raise RetryableGenerationError("rate limited", retry_after_seconds=45.0)
+            return super().complete(prompt, target)
+
+    delays: list[float] = []
+    generate_runs(
+        corpus_path=corpus,
+        templates_path=templates,
+        config_path=config_path,
+        output_root=tmp_path / "runs",
+        sandbox_root=tmp_path,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        backend_factory=lambda _target: RetryAfterBackend(),
+        sleep=delays.append,
+    )
+    assert delays == [5.0]
 
 
 def test_target_retry_policy_overrides_global_config(tmp_path: Path) -> None:
@@ -730,3 +784,95 @@ def test_default_error_behavior_remains_fail_fast(tmp_path: Path) -> None:
     backend = AlwaysFailBackend()
     with pytest.raises(GenerationError, match="permanent generation failure"):
         _generate(tmp_path, backend, prompt_ids=["alpha-001"], arms=[Arm.A])
+
+
+def test_skip_existing_rejects_provider_mismatch(tmp_path: Path) -> None:
+    first = FakeBackend()
+    _generate(
+        tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A], provider="litellm"
+    )
+
+    second = FakeBackend()
+    run = _generate(
+        tmp_path,
+        second,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        provider="nvidia",
+        skip_existing=True,
+    )
+    assert len(second.prompts) == 1
+    assert run.results[0].skipped is False
+    output = tmp_path / "runs" / str(RUN_ID) / "fake-model" / "A" / "alpha-001"
+    manifest = GenerationManifest.model_validate_json(
+        (output / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest.prompt.provider == "nvidia"
+
+
+def test_skip_existing_invalidates_arm_c_when_parent_artifact_changed(
+    tmp_path: Path,
+) -> None:
+    first = FakeBackend()
+    _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A, Arm.C])
+    a_dir = tmp_path / "runs" / str(RUN_ID) / "fake-model" / "A" / "alpha-001"
+    a_manifest = GenerationManifest.model_validate_json(
+        (a_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    (a_dir / "generated.py").write_text(OTHER_CODE, encoding="utf-8")
+    (a_dir / "manifest.json").write_text(
+        a_manifest.model_copy(
+            update={
+                "artifact": a_manifest.artifact.model_copy(
+                    update={"artifact_sha256": sha256_str(OTHER_CODE)}
+                )
+            }
+        ).model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+
+    second = FakeBackend()
+    run = _generate(
+        tmp_path,
+        second,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A, Arm.C],
+        skip_existing=True,
+    )
+    assert [(item.manifest.prompt.arm, item.skipped) for item in run.results] == [
+        (Arm.A, True),
+        (Arm.C, False),
+    ]
+    assert len(second.prompts) == 1
+    assert second.prompts[0].system == "REVIEW_WITHOUT_SAST"
+    assert (a_dir / "generated.py").read_text(encoding="utf-8") == OTHER_CODE
+
+
+def test_git_commit_timeout_reports_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    def timeout_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=30)
+
+    monkeypatch.setattr("pipeline.generate.subprocess.run", timeout_run)
+    assert _git_commit() == "unknown"
+
+
+def test_main_reports_unreadable_corpus_file(tmp_path: Path) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+    corpus.write_text("::: not yaml :::", encoding="utf-8")
+    with pytest.raises(SystemExit, match="unreadable generation input"):
+        main(
+            [
+                "--config",
+                str(config),
+                "--corpus",
+                str(corpus),
+                "--templates",
+                str(templates),
+                "--target",
+                "fake-model",
+                "--prompt-id",
+                "alpha-001",
+                "--arms",
+                "A",
+            ]
+        )
