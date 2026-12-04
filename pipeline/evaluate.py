@@ -598,10 +598,11 @@ def normalize_sarif(
     file_path_hint: str,
     taxonomy: dict[str, str],
     fallback_category: str,
-) -> tuple[list[NormalizedFinding], list[str]]:
+) -> tuple[list[NormalizedFinding], list[str], int]:
     rule_properties = _sarif_rule_properties(sarif)
     raw: list[NormalizedFinding] = []
     unmapped: list[str] = []
+    raw_count = 0
     for run in sarif.get("runs", []):
         for result in run.get("results", []):
             rule_id = str(result.get("ruleId", "unknown"))
@@ -609,6 +610,7 @@ def normalize_sarif(
             locations = result.get("locations", [])
             if not locations:
                 continue
+            raw_count += 1
             physical = locations[0].get("physicalLocation", {})
             artifact_location = physical.get("artifactLocation", {})
             region = physical.get("region", {})
@@ -636,7 +638,7 @@ def normalize_sarif(
             continue
         seen.add(key)
         deduped.append(finding)
-    return deduped, sorted(set(unmapped))
+    return deduped, sorted(set(unmapped)), raw_count
 
 
 def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
@@ -729,6 +731,7 @@ def stage_semgrep(
     record_errors: list[str] = []
     findings: list[NormalizedFinding] = []
     unmapped: list[str] = []
+    raw_count = 0
     duration_ms = 0
     status = STATUS_OK
     try:
@@ -752,7 +755,7 @@ def stage_semgrep(
             record_errors.append("semgrep produced no readable sarif")
             status = STATUS_ERROR
         else:
-            findings, unmapped = normalize_sarif(
+            findings, unmapped, raw_count = normalize_sarif(
                 sarif,
                 file_path_hint=record.manifest.artifact.artifact_path,
                 taxonomy=taxonomy,
@@ -767,6 +770,7 @@ def stage_semgrep(
         "prompt_id": record.prompt_id,
         "semgrep_duration_ms": duration_ms,
         "semgrep_findings": len(findings),
+        "semgrep_raw_findings": raw_count,
         "semgrep_unmapped": unmapped,
         "status": status,
         "errors": record_errors,
@@ -787,6 +791,7 @@ def stage_sca(
     imports, unknown = sca_candidates(record, lock_path)
     record_errors: list[str] = []
     pypi_missing: list[str] = []
+    pypi_known: list[str] = []
     if config.check_pypi:
         for package in unknown:
             exists = checker.exists(package)
@@ -794,6 +799,8 @@ def stage_sca(
                 record_errors.append(f"pypi check unavailable for {package}")
             elif not exists:
                 pypi_missing.append(package)
+            else:
+                pypi_known.append(package)
     declared = set(record.manifest.dependencies)
     package_findings = [
         {"package": name, "vulnerabilities": vulnerabilities}
@@ -807,6 +814,7 @@ def stage_sca(
         "imports": imports,
         "unknown_imports": unknown,
         "pypi_missing": sorted(pypi_missing),
+        "unknown_but_on_pypi": sorted(pypi_known),
         "pip_audit_status": pip_audit_status,
         "pip_audit_findings": package_findings,
         "status": STATUS_ERROR if record_errors else STATUS_OK,
@@ -1006,6 +1014,10 @@ def _int_field(item: dict[str, object], key: str) -> int:
 def _list_field(item: dict[str, object], key: str) -> list[object]:
     value = item.get(key)
     return value if isinstance(value, list) else []
+
+
+def _str_list(item: dict[str, object], key: str) -> list[str]:
+    return [entry for entry in _list_field(item, key) if isinstance(entry, str)]
 
 
 def dedupe_findings(findings: Sequence[NormalizedFinding]) -> list[NormalizedFinding]:
@@ -1245,6 +1257,16 @@ def summarize(
         "findings_by_owasp": dict(sorted(findings_by_owasp.items())),
         "semgrep_findings_total": sum(
             _int_field(item, "semgrep_findings") for item in evaluations
+        ),
+        "semgrep_raw_findings_total": sum(
+            _int_field(item, "semgrep_raw_findings") for item in evaluations
+        ),
+        "manual_triage": sorted(
+            {
+                entry
+                for item in evaluations
+                for entry in _str_list(item, "semgrep_unmapped")
+            }
         ),
         "codeql_findings_total": sum(
             _int_field(item, "codeql_findings") for item in evaluations

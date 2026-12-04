@@ -40,7 +40,9 @@ from pipeline.evaluate import (
     sca_candidates,
     semgrep_command,
     stage_codeql,
+    stage_sca,
     stage_semgrep,
+    summarize,
 )
 from pipeline.generate import GenerationManifest
 from pipeline.schemas import Arm, ArtifactEvaluation, PromptSpec, sha256_str
@@ -330,12 +332,13 @@ def _semgrep_sarif() -> dict[str, object]:
 
 
 def test_normalize_sarif_dedupes_by_cwe_and_line_bucket() -> None:
-    findings, unmapped = normalize_sarif(
+    findings, unmapped, raw_count = normalize_sarif(
         _semgrep_sarif(),
         file_path_hint="hint.py",
         taxonomy=TAXONOMY,
         fallback_category=FALLBACK,
     )
+    assert raw_count == 2
     assert [finding.line_start for finding in findings] == [10, 25]
     assert findings[0].owasp_category.value == TAXONOMY["CWE-89"]
     assert findings[0].severity.value == "high"
@@ -364,7 +367,7 @@ def test_normalize_sarif_flags_unmapped_cwe() -> None:
             }
         ]
     }
-    findings, unmapped = normalize_sarif(
+    findings, unmapped, _raw = normalize_sarif(
         sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
     )
     assert len(findings) == 1
@@ -406,7 +409,7 @@ def test_normalize_sarif_reads_codeql_tags() -> None:
             }
         ]
     }
-    findings, _ = normalize_sarif(
+    findings, _, _ = normalize_sarif(
         sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
     )
     assert findings[0].cwe_id == "CWE-89"
@@ -568,6 +571,7 @@ def test_stage_semgrep_writes_evidence_and_normalizes(tmp_path: Path) -> None:
         FALLBACK,
     )
     assert outcome.record["semgrep_findings"] == 2
+    assert outcome.record["semgrep_raw_findings"] == 2
     assert outcome.record["semgrep_duration_ms"] == 15
     assert outcome.record["status"] == "ok"
     assert len(outcome.findings) == 2
@@ -687,6 +691,8 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
     nano = [item for item in evaluations if item["target_id"] == "nvidia-nemotron-nano"]
     assert all(item["status"] == STATUS_FAIL for item in nano)
     assert sum(int(item["semgrep_findings"]) for item in evaluations) == 12
+    assert all(item["unknown_but_on_pypi"] == ["fastapi"] for item in evaluations)
+    assert all(item["pypi_missing"] == [] for item in evaluations)
     summary = result["summary"]
     assert isinstance(summary, dict)
     totals = summary["totals"]
@@ -697,6 +703,8 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
     assert by_target["nvidia-nemotron-lightning"]["joint_pass_rate"] == 1.0
     assert by_target["nvidia-nemotron-nano"]["functional_pass_rate"] == 0.0
     assert summary["findings_by_owasp"][TAXONOMY["CWE-89"]] == 12
+    assert summary["semgrep_raw_findings_total"] == 12
+    assert summary["manual_triage"] == []
 
 
 class _StaticChecker:
@@ -750,3 +758,76 @@ def test_main_rejects_missing_run(tmp_path: Path, capsys: pytest.CaptureFixture)
     exit_code = main(["--run-id", str(RUN_ID), "--artifacts-root", str(tmp_path)])
     assert exit_code == 2
     assert "run directory not found" in capsys.readouterr().err
+
+
+class _MixedChecker:
+    def exists(self, package: str) -> bool | None:
+        if package == "hallucinated_pkg":
+            return False
+        if package == "real_but_unlocked":
+            return True
+        return None
+
+
+def test_stage_sca_splits_missing_from_known_packages(tmp_path: Path) -> None:
+    code_path = tmp_path / "generated.py"
+    code_path.write_text(
+        "import real_but_unlocked\nimport hallucinated_pkg\nimport offline_pkg\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+    )
+    outcome = stage_sca(record, config, _MixedChecker(), {}, "pass")
+    assert outcome.record["pypi_missing"] == ["hallucinated_pkg"]
+    assert outcome.record["unknown_but_on_pypi"] == ["real_but_unlocked"]
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list) and any("unavailable" in str(entry) for entry in errors)
+
+
+def test_summarize_collects_manual_triage() -> None:
+    evaluations = [
+        {
+            "target_id": "t",
+            "arm": "A",
+            "prompt_id": "p",
+            "status": "fail",
+            "joint_pass": False,
+            "semgrep_unmapped": ["rule-x (no cwe)", "CWE-9999"],
+            "findings": [],
+        },
+        {
+            "target_id": "t",
+            "arm": "B",
+            "prompt_id": "p",
+            "status": "fail",
+            "joint_pass": False,
+            "semgrep_unmapped": ["CWE-9999"],
+            "findings": [],
+        },
+    ]
+    summary = summarize(
+        RUN_ID, evaluations, pip_audit_status="missing", integrity_failures=[], missing=[]
+    )
+    assert summary["manual_triage"] == ["CWE-9999", "rule-x (no cwe)"]
+    assert "semgrep_raw_findings_total" in summary
