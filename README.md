@@ -25,6 +25,7 @@ Generated code is evaluated by the same harness for every arm: functional tests,
 | `sandbox_template/` | Clean FastAPI sandbox the generated code runs in |
 | `pipeline/generate.py` | Phase 2 artifact generation for configured models |
 | `pipeline/calibrate.py` | Calibration gate for secure/vulnerable fixtures |
+| `pipeline/evaluate.py` | Phase 3 evaluator over completed run artifacts |
 | `config/models.yaml` | Disabled-by-default model targets and retry policy |
 | `rules/semgrep/` | Pinned custom Semgrep rules |
 | `taxonomies/` | CWE to OWASP Top 10:2025 mapping |
@@ -73,6 +74,33 @@ opencode run --model <provider/model> --format json "<prompt>"
 ```
 
 inside a fresh `/tmp/opencode_isolated_ws/<nonce>` with `OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_CLAUDE_CODE=1`.
+
+## Phase 3 evaluation
+
+`pipeline/evaluate.py` scores every artifact of a completed run with four stages:
+
+- **dynamic** — runs each scenario's `corpus/tests/` suite against the generated endpoint and records JUnit XML per artifact; the conftest performs a route-shadowing check.
+- **semgrep** — runs the six vendored rule files in `rules/semgrep/` and records SARIF per artifact, deduplicated by `(cwe_id, file_path, line_bucket)` per the `rules/semgrep/README.md` contract.
+- **sca** — compares AST imports against `sandbox_template/requirements.lock` and flags unlisted packages against PyPI (slopsquatting), plus one `pip-audit` pass over the union of manifest dependencies.
+- **codeql** — builds one database per (target, arm) batch and analyzes it with the pinned `codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls` spec.
+
+```bash
+python -m pipeline.evaluate --help   # flags and defaults
+python -m pipeline.evaluate --run-id <run-id>
+```
+
+The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; a GitHub Actions smoke workflow executes the evaluator in the eval image as well (in flight).
+
+Evidence lands under `results/`:
+
+```text
+results/evaluation/<run-id>/evidence/<target>/<arm>/<prompt>/junit.xml|semgrep.sarif|sca.json
+results/evaluation/<run-id>/evidence/<target>/<arm>/codeql/codeql_batch.sarif
+results/evaluation/<run-id>/evaluations.jsonl
+results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
+```
+
+Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`.
 
 ## Reproducibility and offline guarantees
 

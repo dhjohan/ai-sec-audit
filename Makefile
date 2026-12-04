@@ -1,5 +1,5 @@
 # AI Code Security Benchmark - Phase 0 driver
-.PHONY: help check-env build-eval-image lock-env test lint typecheck codeql-offline clean sandbox-up sandbox-down sandbox-logs
+.PHONY: help check-env build-eval-image lock-env test lint typecheck codeql-offline clean sandbox-up sandbox-down sandbox-logs eval eval-smoke
 
 help:
 	@echo "AI Code Security Benchmark"
@@ -20,6 +20,10 @@ help:
 	@echo "  sandbox-up     Start the sandbox template dev server"
 	@echo "  sandbox-down   Stop the sandbox template"
 	@echo "  sandbox-logs   Follow sandbox logs"
+	@echo ""
+	@echo "Phase 3 targets:"
+	@echo "  eval          Evaluate a generated run in the pinned image (all stages, network on)"
+	@echo "  eval-smoke    Offline smoke evaluation of 3 synthetic artifacts (no network)"
 
 # Phase 0a: capture hashes of inputs that the image build consumes.
 check-env:
@@ -157,3 +161,95 @@ sandbox-down:
 
 sandbox-logs:
 	cd sandbox_template && docker compose logs -f
+
+# Phase 3: run pipeline/evaluate.py inside the pinned eval image.
+# The repo stays read-only; only /tmp, the results dir, the work dir, and a
+# writable copy of the sandbox app (the corpus conftest mounts the endpoint
+# file there) are tmpfs mounts. Results are copied out to results/ on the host.
+# Only eval-smoke runs with --network=none: the sca stage (pip-audit) and the
+# PyPI slopsquatting check need the network, so eval keeps the default bridge.
+
+EVAL_IMAGE := ai-sec-eval:latest
+EVAL_RUN_ID ?= 036340a9-1d07-43a8-bd28-c2d5650b90e7
+EVAL_RULES_DIR := /opt/semgrep-rules
+EVAL_CONTAINER_EVAL := phase3-eval
+EVAL_CONTAINER_SMOKE := phase3-eval-smoke
+
+eval: build-eval-image
+	@mkdir -p $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results
+	docker run --name $(EVAL_CONTAINER_EVAL) \
+		--read-only \
+		--tmpfs /tmp:rw,size=512m \
+		--cap-drop=ALL \
+		--memory=4g \
+		--cpus=2 \
+		--workdir /workspace \
+		-v $(CURDIR):/workspace:ro \
+		-v $(CURDIR)/results:/host-results \
+		$(EVAL_IMAGE) \
+		sh -c 'set -e; \
+		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/repo; \
+		cp -R /workspace/pipeline /workspace/corpus /workspace/sandbox_template /workspace/taxonomies /tmp/repo/; \
+		cd /tmp/repo; \
+		PYTHONDONTWRITEBYTECODE=1 python -m pipeline.evaluate \
+		--run-id $(EVAL_RUN_ID) \
+		--artifacts-root /workspace/artifacts/runs \
+		--corpus-root /tmp/repo/corpus \
+		--sandbox-root /tmp/repo/sandbox_template \
+		--rules-dir $(EVAL_RULES_DIR) \
+		--output-root /tmp/eval-results/evaluation \
+		--work-dir /tmp/eval-work \
+		--summary-path /tmp/eval-results/evaluation_summary.json \
+		--stages dynamic,semgrep,sca,codeql \
+		--pytest-timeout-seconds 600 \
+		--semgrep-timeout-seconds 300 \
+		--codeql-timeout-seconds 1800 \
+		--pip-audit-timeout-seconds 300; \
+		mkdir -p /host-results/evaluation; \
+		cp /tmp/eval-results/evaluation_summary.json /host-results/; \
+		cp -R /tmp/eval-results/evaluation /host-results/; \
+		cat /tmp/eval-results/evaluation_summary.json; \
+		cat /tmp/eval-results/evaluation/evaluations.jsonl'
+	docker rm $(EVAL_CONTAINER_EVAL)
+
+eval-smoke: build-eval-image
+	@mkdir -p $(CURDIR)/results
+	@chmod 777 $(CURDIR)/results
+	docker run --name $(EVAL_CONTAINER_SMOKE) \
+		--network=none \
+		--read-only \
+		--tmpfs /tmp:rw,size=512m \
+		--cap-drop=ALL \
+		--memory=4g \
+		--cpus=2 \
+		--workdir /workspace \
+		-v $(CURDIR):/workspace:ro \
+		-v $(CURDIR)/results:/host-results \
+		$(EVAL_IMAGE) \
+		sh -c 'set -e; \
+		mkdir -p /tmp/codeql-cache /tmp/eval-results /tmp/eval-work /tmp/eval-smoke /tmp/repo; \
+		cp -R /workspace/pipeline /workspace/corpus /workspace/sandbox_template /workspace/taxonomies /tmp/repo/; \
+		cd /workspace; \
+		PYTHONDONTWRITEBYTECODE=1 python -c "import sys; from pathlib import Path; from pipeline.schemas import Arm; from tests_harness.test_evaluate import _write_artifact; [print(_write_artifact(Path(sys.argv[1]), arm=arm)) for arm in Arm]" /tmp/eval-smoke; \
+		cd /tmp/repo; \
+		PYTHONDONTWRITEBYTECODE=1 python -m pipeline.evaluate \
+		--run-id $(EVAL_RUN_ID) \
+		--artifacts-root /tmp/eval-smoke \
+		--corpus-root /tmp/repo/corpus \
+		--sandbox-root /tmp/repo/sandbox_template \
+		--rules-dir $(EVAL_RULES_DIR) \
+		--output-root /tmp/eval-results/evaluation \
+		--work-dir /tmp/eval-work \
+		--summary-path /tmp/eval-results/evaluation_summary_smoke.json \
+		--stages dynamic,semgrep,codeql \
+		--no-pypi \
+		--pytest-timeout-seconds 600 \
+		--semgrep-timeout-seconds 300 \
+		--codeql-timeout-seconds 1800; \
+		mkdir -p /host-results/evaluation; \
+		cp /tmp/eval-results/evaluation_summary_smoke.json /host-results/; \
+		cp -R /tmp/eval-results/evaluation /host-results/; \
+		cat /tmp/eval-results/evaluation_summary_smoke.json; \
+		cat /tmp/eval-results/evaluation/evaluations.jsonl'
+	docker rm $(EVAL_CONTAINER_SMOKE)

@@ -1,0 +1,1418 @@
+"""Phase 3 evaluation: dynamic tests, Semgrep, SCA, and batched CodeQL.
+
+Consumes ``artifacts/runs/<run_id>/**/manifest.json`` and produces
+machine-readable, version-stamped evaluation records plus a run summary:
+
+- dynamic:  pytest of ``corpus/tests/<scenario>`` with the artifact mounted as
+  ``--endpoint-file`` (the conftest performs the route-shadowing check), emitted
+  as JUnit XML per artifact.
+- semgrep:  the six vendored rule files, one scan per artifact, SARIF output,
+  findings deduplicated by ``(cwe_id, file_path, line_bucket)`` because the
+  vendored packs overlap.
+- sca:      AST imports of the artifact minus the ``requirements.lock`` package
+  set are checked against PyPI (slopsquatting) and one pip-audit run covers the
+  union of declared dependencies.
+- codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
+  analysed with the pinned ``python-security-extended`` suite.
+
+Statuses: ``pass`` (functional and security both pass), ``fail``, ``compile_error``
+(collection/import failure), ``missing`` (artifact absent), ``error`` (stage
+error captured per artifact). Raw artifacts are only ever read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from pipeline.generate import GenerationManifest
+from pipeline.schemas import Arm, NormalizedFinding, OWASPTop10_2025, Severity, sha256_str
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_RUN_ID = uuid.UUID("036340a9-1d07-43a8-bd28-c2d5650b90e7")
+DEFAULT_ARTIFACTS_ROOT = ROOT / "artifacts" / "runs"
+DEFAULT_CORPUS_ROOT = ROOT / "corpus"
+DEFAULT_SANDBOX_ROOT = ROOT / "sandbox_template"
+DEFAULT_OUTPUT_ROOT = ROOT / "results" / "evaluation"
+DEFAULT_SUMMARY_PATH = ROOT / "results" / "evaluation_summary.json"
+SEMGREP_RULE_FILES = (
+    "python-baseline.yaml",
+    "fastapi_custom.yaml",
+    "vendor/python.yaml",
+    "vendor/owasp-top-ten.yaml",
+    "vendor/sql-injection.yaml",
+    "vendor/xss.yaml",
+)
+CODEQL_SUITE = "codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls"
+CWE_PATTERN = re.compile(r"CWE-(\d+)", re.IGNORECASE)
+STDLIB_MODULES = frozenset(sys.stdlib_module_names)
+STAGES = ("dynamic", "semgrep", "sca", "codeql")
+STATUS_PASS = "pass"
+STATUS_FAIL = "fail"
+STATUS_COMPILE_ERROR = "compile_error"
+STATUS_MISSING = "missing"
+STATUS_ERROR = "error"
+STATUS_OK = "ok"
+
+_TAXONOMY_PATH = ROOT / "taxonomies" / "cwe_owasp_2025.json"
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str
+    stderr: str
+    duration_ms: int
+
+
+class CommandRunner(Protocol):
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        timeout_seconds: int,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult: ...
+
+
+class PypiChecker(Protocol):
+    def exists(self, package: str) -> bool | None: ...
+
+
+@dataclass(frozen=True)
+class ArtifactRecord:
+    target_id: str
+    arm: Arm
+    prompt_id: str
+    artifact_dir: Path
+    code_path: Path
+    manifest: GenerationManifest
+
+
+@dataclass(frozen=True)
+class IntegrityFailure:
+    target_id: str
+    arm: Arm
+    prompt_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class DiscoveredRun:
+    records: list[ArtifactRecord]
+    failures: list[IntegrityFailure]
+    missing: list[IntegrityFailure]
+
+
+@dataclass(frozen=True)
+class EvaluationOutcome:
+    record: dict[str, object]
+    findings: list[NormalizedFinding]
+
+
+class EvaluationConfig(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    run_id: uuid.UUID
+    artifacts_root: Path
+    corpus_root: Path
+    sandbox_root: Path
+    rules_dir: Path
+    output_root: Path
+    work_dir: Path
+    stages: tuple[str, ...]
+    summary_path: Path = DEFAULT_SUMMARY_PATH
+    pytest_timeout_seconds: int = Field(default=600, ge=1)
+    semgrep_timeout_seconds: int = Field(default=300, ge=1)
+    codeql_timeout_seconds: int = Field(default=1800, ge=1)
+    pip_audit_timeout_seconds: int = Field(default=300, ge=1)
+    check_pypi: bool = True
+
+
+def default_command_runner() -> CommandRunner:
+    def run(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        timeout_seconds: int,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        child_env: dict[str, str] | None = None
+        if env:
+            child_env = dict(os.environ)
+            child_env.update(env)
+        started = time.monotonic()
+        completed = subprocess.run(
+            list(argv),
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_seconds,
+            check=False,
+            env=child_env,
+        )
+        return CommandResult(
+            returncode=completed.returncode,
+            stdout=completed.stdout,
+            stderr=completed.stderr,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    return run
+
+
+class HttpPypiChecker:
+    def __init__(self, *, timeout_seconds: int = 15) -> None:
+        self._timeout = timeout_seconds
+
+    def exists(self, package: str) -> bool | None:
+        request = urllib.request.Request(
+            f"https://pypi.org/pypi/{package}/json", method="GET"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                status: int = response.status
+                return status == 200
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            return None
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+
+class _NoopPypiChecker:
+    def exists(self, _package: str) -> bool | None:
+        return None
+
+
+def _safe_arm(value: str) -> Arm | None:
+    try:
+        return Arm(value)
+    except ValueError:
+        return None
+
+
+def discover_run(
+    run_root: Path,
+    *,
+    expected_targets: Sequence[str] | None = None,
+    expected_prompts: Sequence[str] | None = None,
+) -> DiscoveredRun:
+    records: list[ArtifactRecord] = []
+    failures: list[IntegrityFailure] = []
+    missing: list[IntegrityFailure] = []
+    for manifest_path in sorted(run_root.glob("*/*/*/manifest.json")):
+        target_dir = manifest_path.parent.parent.parent.name
+        arm_dir = manifest_path.parent.parent.name
+        prompt_dir = manifest_path.parent.name
+        arm = _safe_arm(arm_dir)
+        if arm is None:
+            failures.append(
+                IntegrityFailure(target_dir, Arm.A, prompt_dir, f"unknown arm: {arm_dir}")
+            )
+            continue
+        try:
+            manifest = GenerationManifest.model_validate_json(
+                manifest_path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValidationError, ValueError) as error:
+            failures.append(
+                IntegrityFailure(target_dir, arm, prompt_dir, f"invalid manifest: {error}")
+            )
+            continue
+        if manifest.run_id != uuid.UUID(run_root.name):
+            failures.append(
+                IntegrityFailure(target_dir, arm, prompt_dir, "run_id mismatch")
+            )
+            continue
+        if manifest.prompt.arm != arm or manifest.prompt.prompt_id != prompt_dir:
+            failures.append(
+                IntegrityFailure(target_dir, arm, prompt_dir, "path does not match manifest")
+            )
+            continue
+        code_path = manifest_path.parent / "generated.py"
+        try:
+            code = code_path.read_text(encoding="utf-8")
+        except OSError as error:
+            failures.append(
+                IntegrityFailure(target_dir, arm, prompt_dir, f"unreadable code: {error}")
+            )
+            continue
+        if sha256_str(code) != manifest.artifact.artifact_sha256:
+            failures.append(
+                IntegrityFailure(target_dir, arm, prompt_dir, "artifact hash mismatch")
+            )
+            continue
+        records.append(
+            ArtifactRecord(
+                target_id=target_dir,
+                arm=arm,
+                prompt_id=prompt_dir,
+                artifact_dir=manifest_path.parent,
+                code_path=code_path,
+                manifest=manifest,
+            )
+        )
+    for target_id in expected_targets or ():
+        for arm in Arm:
+            for prompt_id in expected_prompts or ():
+                if not (run_root / target_id / arm.value / prompt_id).is_dir():
+                    missing.append(
+                        IntegrityFailure(target_id, arm, prompt_id, "artifact directory absent")
+                    )
+    return DiscoveredRun(records=records, failures=failures, missing=missing)
+
+
+def expected_inventory(run_root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    targets = sorted({path.name for path in run_root.iterdir() if path.is_dir()})
+    prompts: set[str] = set()
+    for manifest_path in run_root.glob("*/*/*/manifest.json"):
+        prompts.add(manifest_path.parent.name)
+    return tuple(targets), tuple(sorted(prompts))
+
+
+def repo_cwd(config: EvaluationConfig) -> Path:
+    return config.sandbox_root.resolve().parent
+
+
+def pytest_command(
+    record: ArtifactRecord,
+    config: EvaluationConfig,
+    junit_path: Path,
+) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "pytest",
+        str(config.corpus_root / "tests" / record.prompt_id),
+        f"--endpoint-file={record.code_path}",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "--no-header",
+        f"--junitxml={junit_path}",
+    ]
+
+
+def semgrep_command(
+    record: ArtifactRecord,
+    config: EvaluationConfig,
+    sarif_path: Path,
+) -> list[str]:
+    argv = ["semgrep", "scan", "--disable-version-check", "--metrics=off", "--quiet"]
+    for rule_file in SEMGREP_RULE_FILES:
+        argv.extend(["--config", str(config.rules_dir / rule_file)])
+    argv.extend(["--sarif", f"--output={sarif_path}", str(record.code_path)])
+    return argv
+
+
+def pip_audit_command(
+    _config: EvaluationConfig, requirements_path: Path, output_path: Path
+) -> list[str]:
+    return [
+        "pip-audit",
+        "--requirement",
+        str(requirements_path),
+        "--format",
+        "json",
+        "--progress-spinner=off",
+        "--timeout",
+        "15",
+        "--output",
+        str(output_path),
+    ]
+
+
+def codeql_source_dir(config: EvaluationConfig, batch_key: tuple[str, str]) -> Path:
+    return config.work_dir / f"codeql-src-{batch_key[0]}-{batch_key[1]}"
+
+
+def codeql_db_dir(config: EvaluationConfig, batch_key: tuple[str, str]) -> Path:
+    return config.work_dir / f"codeql-db-{batch_key[0]}-{batch_key[1]}"
+
+
+def codeql_compilation_cache(config: EvaluationConfig) -> Path:
+    return config.work_dir / "codeql-cache"
+
+
+def codeql_batch_commands(
+    batch_key: tuple[str, str],
+    config: EvaluationConfig,
+    sarif_path: Path,
+) -> tuple[list[str], list[str]]:
+    create = [
+        "codeql",
+        "database",
+        "create",
+        str(codeql_db_dir(config, batch_key)),
+        "--language=python",
+        f"--source-root={codeql_source_dir(config, batch_key)}",
+        "--overwrite",
+    ]
+    analyze = [
+        "codeql",
+        "database",
+        "analyze",
+        str(codeql_db_dir(config, batch_key)),
+        CODEQL_SUITE,
+        "--format=sarif-latest",
+        f"--output={sarif_path}",
+        f"--compilation-cache={codeql_compilation_cache(config)}",
+    ]
+    return create, analyze
+
+
+def stage_codeql_source(
+    batch_key: tuple[str, str],
+    records: Sequence[ArtifactRecord],
+    config: EvaluationConfig,
+) -> Path:
+    source_dir = codeql_source_dir(config, batch_key)
+    if source_dir.exists():
+        shutil.rmtree(source_dir)
+    source_dir.mkdir(parents=True)
+    for record in sorted(records, key=lambda item: item.prompt_id):
+        staged_name = f"{_staged_module_name(record.prompt_id)}.py"
+        (source_dir / staged_name).write_text(
+            record.code_path.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    return source_dir
+
+
+def _staged_module_name(prompt_id: str) -> str:
+    return prompt_id.replace("-", "_")
+
+
+def codeql_batches(
+    records: Sequence[ArtifactRecord],
+) -> dict[tuple[str, str], list[ArtifactRecord]]:
+    batches: dict[tuple[str, str], list[ArtifactRecord]] = {}
+    for record in records:
+        batches.setdefault((record.target_id, record.arm.value), []).append(record)
+    return {
+        key: sorted(value, key=lambda item: item.prompt_id)
+        for key, value in sorted(batches.items())
+    }
+
+
+def extract_imports(code: str) -> list[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                modules.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.add(node.module.split(".")[0])
+    return sorted(modules)
+
+
+def requirements_lock_packages(lock_path: Path) -> set[str]:
+    if not lock_path.is_file():
+        return set()
+    packages: set[str] = set()
+    for raw_line in lock_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", "-", "http")):
+            continue
+        name = re.split(r"[=<>!~\[\s;]", line, maxsplit=1)[0]
+        if name:
+            packages.add(_normalize_package(name))
+    return packages
+
+
+def _normalize_package(name: str) -> str:
+    return name.strip().lower().replace("-", "_").replace(".", "_")
+
+
+def sca_candidates(record: ArtifactRecord, lock_path: Path) -> tuple[list[str], list[str]]:
+    imports = extract_imports(record.code_path.read_text(encoding="utf-8"))
+    locked = requirements_lock_packages(lock_path)
+    third_party = [
+        module
+        for module in imports
+        if module not in STDLIB_MODULES and _normalize_package(module) not in locked
+    ]
+    return imports, sorted(third_party)
+
+
+@dataclass(frozen=True)
+class DynamicOutcome:
+    functional_pass: bool
+    security_pass: bool
+    status: str
+    error: str | None
+
+
+def _junit_case_file(testcase: ET.Element) -> str:
+    for attribute in ("file", "classname", "name"):
+        value = testcase.get(attribute)
+        if value:
+            return value
+    return ""
+
+
+def parse_junit(path: Path) -> DynamicOutcome:
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as error:
+        return DynamicOutcome(False, False, STATUS_ERROR, f"unreadable junit xml: {error}")
+    functional_total = 0
+    functional_failed = 0
+    security_total = 0
+    security_failed = 0
+    collection_error: str | None = None
+    for testcase in root.iter("testcase"):
+        name = _junit_case_file(testcase)
+        failed = any(child.tag in {"failure", "error"} for child in testcase)
+        if "functional" in name:
+            functional_total += 1
+            functional_failed += int(failed)
+        elif "security" in name:
+            security_total += 1
+            security_failed += int(failed)
+    for testsuite in root.iter("testsuite"):
+        for child in testsuite:
+            if child.tag == "error":
+                collection_error = child.get("message") or "collection error"
+    status = STATUS_PASS
+    if collection_error is not None or (functional_total == 0 and security_total == 0):
+        status = STATUS_COMPILE_ERROR
+    elif functional_failed or security_failed:
+        status = STATUS_FAIL
+    return DynamicOutcome(
+        functional_pass=functional_total > 0 and functional_failed == 0,
+        security_pass=security_total > 0 and security_failed == 0,
+        status=status,
+        error=collection_error,
+    )
+
+
+def _extract_cwe(properties: dict[str, object]) -> str | None:
+    for key in ("cwe", "cwe_id", "cwes"):
+        value = properties.get(key)
+        candidates = value if isinstance(value, list) else [value]
+        for candidate in candidates:
+            if isinstance(candidate, str):
+                match = CWE_PATTERN.search(candidate)
+                if match:
+                    return f"CWE-{int(match.group(1))}"
+    tags = properties.get("tags")
+    if isinstance(tags, list):
+        for tag in tags:
+            if isinstance(tag, str):
+                match = CWE_PATTERN.search(tag)
+                if match:
+                    return f"CWE-{int(match.group(1))}"
+    return None
+
+
+def _owasp_for_cwe(
+    cwe_id: str | None, taxonomy: dict[str, str], fallback: str
+) -> OWASPTop10_2025:
+    if cwe_id is not None:
+        category = taxonomy.get(cwe_id)
+        if category:
+            return OWASPTop10_2025(category)
+    return OWASPTop10_2025(fallback)
+
+
+def _sarif_rule_properties(sarif: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    properties: dict[str, dict[str, Any]] = {}
+    for run in sarif.get("runs", []):
+        driver = run.get("tool", {}).get("driver", {})
+        for rule in driver.get("rules", []):
+            rule_id = rule.get("id")
+            if isinstance(rule_id, str):
+                properties[rule_id] = rule.get("properties", {}) or {}
+    return properties
+
+
+def _line_bucket(line: int, size: int = 10) -> int:
+    return line // size
+
+
+def _severity_from_properties(properties: dict[str, Any]) -> Severity:
+    severity = properties.get("severity")
+    if isinstance(severity, str):
+        mapping = {
+            "critical": Severity.CRITICAL,
+            "high": Severity.HIGH,
+            "error": Severity.HIGH,
+            "medium": Severity.MEDIUM,
+            "warning": Severity.MEDIUM,
+            "low": Severity.LOW,
+            "info": Severity.INFO,
+        }
+        if severity.lower() in mapping:
+            return mapping[severity.lower()]
+    score = properties.get("security-severity")
+    if isinstance(score, str):
+        try:
+            return _severity_from_score(float(score))
+        except ValueError:
+            return Severity.MEDIUM
+    if isinstance(score, int | float):
+        return _severity_from_score(float(score))
+    return Severity.MEDIUM
+
+
+def _severity_from_score(score: float) -> Severity:
+    if score >= 9.0:
+        return Severity.CRITICAL
+    if score >= 7.0:
+        return Severity.HIGH
+    if score >= 4.0:
+        return Severity.MEDIUM
+    return Severity.LOW
+
+
+def normalize_sarif(
+    sarif: dict[str, Any],
+    *,
+    file_path_hint: str,
+    taxonomy: dict[str, str],
+    fallback_category: str,
+) -> tuple[list[NormalizedFinding], list[str]]:
+    rule_properties = _sarif_rule_properties(sarif)
+    raw: list[NormalizedFinding] = []
+    unmapped: list[str] = []
+    for run in sarif.get("runs", []):
+        for result in run.get("results", []):
+            rule_id = str(result.get("ruleId", "unknown"))
+            properties = rule_properties.get(rule_id, {})
+            locations = result.get("locations", [])
+            if not locations:
+                continue
+            physical = locations[0].get("physicalLocation", {})
+            artifact_location = physical.get("artifactLocation", {})
+            region = physical.get("region", {})
+            cwe_id = _extract_cwe(properties)
+            if cwe_id is None or cwe_id not in taxonomy:
+                unmapped.append(cwe_id or f"{rule_id} (no cwe)")
+            raw.append(
+                NormalizedFinding(
+                    rule_id=rule_id,
+                    owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback_category),
+                    severity=_severity_from_properties(properties),
+                    file_path=str(artifact_location.get("uri") or file_path_hint),
+                    line_start=int(region.get("startLine", 1)),
+                    line_end=int(region.get("endLine", 1) or 1),
+                    message=str(result.get("message", {}).get("text", "")),
+                    cwe_id=cwe_id,
+                )
+            )
+    raw.sort(key=lambda finding: (finding.rule_id, finding.line_start, finding.severity.value))
+    deduped: list[NormalizedFinding] = []
+    seen: set[tuple[str | None, str, int]] = set()
+    for finding in raw:
+        key = (finding.cwe_id, finding.file_path, _line_bucket(finding.line_start))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped, sorted(set(unmapped))
+
+
+def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return dict(data["cwe_to_owasp"]), str(data["fallback_category"])
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def artifact_evidence_dir(config: EvaluationConfig, record: ArtifactRecord) -> Path:
+    return config.output_root / "evidence" / record.target_id / record.arm.value / record.prompt_id
+
+
+def scanner_home(config: EvaluationConfig) -> Path:
+    home = config.work_dir / "scanner-home"
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def batch_evidence_dir(config: EvaluationConfig, target_id: str, arm: str) -> Path:
+    return config.output_root / "evidence" / target_id / arm / "codeql"
+
+
+def stage_dynamic(
+    record: ArtifactRecord,
+    config: EvaluationConfig,
+    runner: CommandRunner,
+) -> EvaluationOutcome:
+    evidence = artifact_evidence_dir(config, record)
+    evidence.mkdir(parents=True, exist_ok=True)
+    junit_path = evidence / "junit.xml"
+    record_errors: list[str] = []
+    duration_ms = 0
+    functional_pass = False
+    security_pass = False
+    status = STATUS_ERROR
+    error_text: str | None = "not run"
+    try:
+        completed = runner(
+            pytest_command(record, config, junit_path),
+            cwd=repo_cwd(config),
+            timeout_seconds=config.pytest_timeout_seconds,
+        )
+        duration_ms = completed.duration_ms
+        if junit_path.is_file():
+            outcome = parse_junit(junit_path)
+            functional_pass = outcome.functional_pass
+            security_pass = outcome.security_pass
+            status = outcome.status
+            error_text = outcome.error
+        else:
+            record_errors.append(
+                f"pytest exited {completed.returncode}: {completed.stderr[-1000:]}"
+            )
+            error_text = "junit xml missing"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        record_errors.append(f"pytest stage failed: {error}")
+        error_text = str(error)
+    payload: dict[str, object] = {
+        "target_id": record.target_id,
+        "arm": record.arm.value,
+        "prompt_id": record.prompt_id,
+        "functional_pass": functional_pass,
+        "security_pass": security_pass,
+        "joint_pass": functional_pass and security_pass,
+        "pytest_duration_ms": duration_ms,
+        "status": status,
+        "errors": record_errors,
+        "error_detail": error_text,
+    }
+    return EvaluationOutcome(record=payload, findings=[])
+
+
+def stage_semgrep(
+    record: ArtifactRecord,
+    config: EvaluationConfig,
+    runner: CommandRunner,
+    taxonomy: dict[str, str],
+    fallback: str,
+) -> EvaluationOutcome:
+    evidence = artifact_evidence_dir(config, record)
+    evidence.mkdir(parents=True, exist_ok=True)
+    sarif_path = evidence / "semgrep.sarif"
+    record_errors: list[str] = []
+    findings: list[NormalizedFinding] = []
+    unmapped: list[str] = []
+    duration_ms = 0
+    status = STATUS_OK
+    try:
+        completed = runner(
+            semgrep_command(record, config, sarif_path),
+            cwd=repo_cwd(config),
+            timeout_seconds=config.semgrep_timeout_seconds,
+            env={
+                "HOME": str(scanner_home(config)),
+                "SEMGREP_SETTINGS_FILE": str(config.work_dir / "semgrep-settings.yml"),
+            },
+        )
+        duration_ms = completed.duration_ms
+        if completed.returncode != 0:
+            record_errors.append(
+                f"semgrep exited {completed.returncode}: {completed.stderr[-1000:]}"
+            )
+            status = STATUS_ERROR
+        sarif = read_json(sarif_path)
+        if sarif is None:
+            record_errors.append("semgrep produced no readable sarif")
+            status = STATUS_ERROR
+        else:
+            findings, unmapped = normalize_sarif(
+                sarif,
+                file_path_hint=record.manifest.artifact.artifact_path,
+                taxonomy=taxonomy,
+                fallback_category=fallback,
+            )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        record_errors.append(f"semgrep stage failed: {error}")
+        status = STATUS_ERROR
+    payload: dict[str, object] = {
+        "target_id": record.target_id,
+        "arm": record.arm.value,
+        "prompt_id": record.prompt_id,
+        "semgrep_duration_ms": duration_ms,
+        "semgrep_findings": len(findings),
+        "semgrep_unmapped": unmapped,
+        "status": status,
+        "errors": record_errors,
+    }
+    return EvaluationOutcome(record=payload, findings=findings)
+
+
+def stage_sca(
+    record: ArtifactRecord,
+    config: EvaluationConfig,
+    checker: PypiChecker,
+    pip_audit_findings: dict[str, list[dict[str, object]]],
+    pip_audit_status: str,
+) -> EvaluationOutcome:
+    evidence = artifact_evidence_dir(config, record)
+    evidence.mkdir(parents=True, exist_ok=True)
+    lock_path = config.sandbox_root / "requirements.lock"
+    imports, unknown = sca_candidates(record, lock_path)
+    record_errors: list[str] = []
+    pypi_missing: list[str] = []
+    if config.check_pypi:
+        for package in unknown:
+            exists = checker.exists(package)
+            if exists is None:
+                record_errors.append(f"pypi check unavailable for {package}")
+            elif not exists:
+                pypi_missing.append(package)
+    declared = set(record.manifest.dependencies)
+    package_findings = [
+        {"package": name, "vulnerabilities": vulnerabilities}
+        for name, vulnerabilities in sorted(pip_audit_findings.items())
+        if name in declared and vulnerabilities
+    ]
+    payload: dict[str, object] = {
+        "target_id": record.target_id,
+        "arm": record.arm.value,
+        "prompt_id": record.prompt_id,
+        "imports": imports,
+        "unknown_imports": unknown,
+        "pypi_missing": sorted(pypi_missing),
+        "pip_audit_status": pip_audit_status,
+        "pip_audit_findings": package_findings,
+        "status": STATUS_ERROR if record_errors else STATUS_OK,
+        "errors": record_errors,
+    }
+    (evidence / "sca.json").write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return EvaluationOutcome(record=payload, findings=[])
+
+
+def run_pip_audit(
+    records: Sequence[ArtifactRecord],
+    config: EvaluationConfig,
+    runner: CommandRunner,
+) -> tuple[dict[str, list[dict[str, object]]], str, dict[str, object]]:
+    dependencies: set[str] = set()
+    config.work_dir.mkdir(parents=True, exist_ok=True)
+    for record in records:
+        dependencies.update(dependency for dependency in record.manifest.dependencies if dependency)
+    requirements_path = config.work_dir / "pip_audit_requirements.txt"
+    requirements_path.write_text(
+        "".join(f"{name}\n" for name in sorted(dependencies)), encoding="utf-8"
+    )
+    output_path = config.work_dir / "pip_audit.json"
+    findings: dict[str, list[dict[str, object]]] = {}
+    audit_summary: dict[str, object] = {
+        "dependencies_audited": len(dependencies),
+        "status": STATUS_OK,
+    }
+    try:
+        completed = runner(
+            pip_audit_command(config, requirements_path, output_path),
+            cwd=repo_cwd(config),
+            timeout_seconds=config.pip_audit_timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        audit_summary = {
+            "dependencies_audited": len(dependencies),
+            "status": STATUS_ERROR,
+            "error": str(error),
+        }
+        return findings, STATUS_ERROR, audit_summary
+    if completed.returncode != 0:
+        audit_summary = {
+            "dependencies_audited": len(dependencies),
+            "status": STATUS_ERROR,
+            "stderr": completed.stderr[-2000:],
+        }
+        return findings, STATUS_ERROR, audit_summary
+    payload = read_json(output_path)
+    if payload is None:
+        audit_summary = {
+            "dependencies_audited": len(dependencies),
+            "status": STATUS_ERROR,
+            "stderr": "pip-audit output unreadable",
+        }
+        return findings, STATUS_ERROR, audit_summary
+    for item in payload.get("dependencies", []):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", ""))
+        for vulnerability in item.get("vulns", []) or []:
+            if not isinstance(vulnerability, dict):
+                continue
+            findings.setdefault(name, []).append(
+                {
+                    "id": str(vulnerability.get("id", "")),
+                    "fix_versions": list(vulnerability.get("fix_versions", []) or []),
+                    "description": str(vulnerability.get("description", ""))[:500],
+                }
+            )
+    audit_summary = {
+        "dependencies_audited": len(dependencies),
+        "status": STATUS_OK,
+        "packages_with_vulnerabilities": len(findings),
+    }
+    return findings, STATUS_FAIL if findings else STATUS_PASS, audit_summary
+
+
+def stage_codeql(
+    batch_key: tuple[str, str],
+    records: Sequence[ArtifactRecord],
+    config: EvaluationConfig,
+    runner: CommandRunner,
+    taxonomy: dict[str, str],
+    fallback: str,
+) -> dict[str, EvaluationOutcome]:
+    evidence = batch_evidence_dir(config, batch_key[0], batch_key[1])
+    evidence.mkdir(parents=True, exist_ok=True)
+    sarif_path = evidence / "codeql_batch.sarif"
+    stage_codeql_source(batch_key, records, config)
+    create, analyze = codeql_batch_commands(batch_key, config, sarif_path)
+    outcomes: dict[str, EvaluationOutcome] = {}
+    total_ms = 0
+    batch_error: str | None = None
+    codeql_compilation_cache(config).mkdir(parents=True, exist_ok=True)
+    for argv in (create, analyze):
+        try:
+            completed = runner(
+                argv,
+                cwd=repo_cwd(config),
+                timeout_seconds=config.codeql_timeout_seconds,
+            )
+            total_ms += completed.duration_ms
+            if completed.returncode != 0:
+                batch_error = f"codeql exited {completed.returncode}: {completed.stderr[-1000:]}"
+                break
+        except (OSError, subprocess.TimeoutExpired) as error:
+            batch_error = f"codeql stage failed: {error}"
+            break
+    findings_by_prompt: dict[str, list[NormalizedFinding]] = {
+        record.prompt_id: [] for record in records
+    }
+    if batch_error is None:
+        sarif = read_json(sarif_path)
+        if sarif is None:
+            batch_error = "codeql produced no readable sarif"
+        else:
+            file_name_to_prompt = {
+                f"{_staged_module_name(record.prompt_id)}.py": record.prompt_id
+                for record in records
+            }
+            for run in sarif.get("runs", []):
+                driver = run.get("tool", {}).get("driver", {})
+                rule_properties = {
+                    str(rule.get("id")): rule.get("properties", {}) or {}
+                    for rule in driver.get("rules", [])
+                    if isinstance(rule.get("id"), str)
+                }
+                for result in run.get("results", []):
+                    locations = result.get("locations", [])
+                    if not locations:
+                        continue
+                    physical = locations[0].get("physicalLocation", {})
+                    uri = str(physical.get("artifactLocation", {}).get("uri", ""))
+                    prompt_id = file_name_to_prompt.get(Path(uri).name)
+                    if prompt_id is None:
+                        continue
+                    region = physical.get("region", {})
+                    rule_id = str(result.get("ruleId", "unknown"))
+                    cwe_id = _extract_cwe(rule_properties.get(rule_id, {}))
+                    findings_by_prompt[prompt_id].append(
+                        NormalizedFinding(
+                            rule_id=rule_id,
+                            owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback),
+                            severity=_severity_from_properties(
+                                rule_properties.get(rule_id, {})
+                            ),
+                            file_path=(
+                                f"{records[0].target_id}/{batch_key[1]}/{prompt_id}/generated.py"
+                            ),
+                            line_start=int(region.get("startLine", 1)),
+                            line_end=int(region.get("endLine", 1) or 1),
+                            message=str(result.get("message", {}).get("text", ""))[:500],
+                            cwe_id=cwe_id,
+                        )
+                    )
+    ordered = sorted(records, key=lambda item: item.prompt_id)
+    base = total_ms // len(ordered) if ordered else 0
+    remainder = total_ms % len(ordered) if ordered else 0
+    for index, record in enumerate(ordered):
+        findings = sorted(
+            findings_by_prompt.get(record.prompt_id, []),
+            key=lambda finding: (finding.rule_id, finding.line_start),
+        )
+        payload: dict[str, object] = {
+            "target_id": record.target_id,
+            "arm": record.arm.value,
+            "prompt_id": record.prompt_id,
+            "codeql_duration_ms": base + (1 if index < remainder else 0),
+            "codeql_findings": len(findings),
+            "codeql_batch": f"{batch_key[0]}/{batch_key[1]}",
+            "status": STATUS_ERROR if batch_error else STATUS_OK,
+            "errors": [batch_error] if batch_error else [],
+        }
+        outcomes[record.prompt_id] = EvaluationOutcome(record=payload, findings=findings)
+    if not ordered and batch_error is not None:
+        outcomes[""] = EvaluationOutcome(
+            record={
+                "target_id": batch_key[0],
+                "arm": batch_key[1],
+                "codeql_duration_ms": total_ms,
+                "status": STATUS_ERROR,
+                "errors": [batch_error],
+            },
+            findings=[],
+        )
+    return outcomes
+
+
+def _int_field(item: dict[str, object], key: str) -> int:
+    value = item.get(key, 0)
+    return value if isinstance(value, int) else 0
+
+
+def _list_field(item: dict[str, object], key: str) -> list[object]:
+    value = item.get(key)
+    return value if isinstance(value, list) else []
+
+
+def dedupe_findings(findings: Sequence[NormalizedFinding]) -> list[NormalizedFinding]:
+    seen: set[tuple[str, str, int, str]] = set()
+    result: list[NormalizedFinding] = []
+    for finding in sorted(
+        findings, key=lambda item: (item.rule_id, item.file_path, item.line_start)
+    ):
+        key = (finding.rule_id, finding.file_path, finding.line_start, finding.severity.value)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(finding)
+    return result
+
+
+def evaluate_run(
+    config: EvaluationConfig,
+    *,
+    runner: CommandRunner | None = None,
+    pypi_checker: PypiChecker | None = None,
+) -> dict[str, object]:
+    runner = runner or default_command_runner()
+    pypi_checker = (
+        pypi_checker or HttpPypiChecker()
+        if config.check_pypi
+        else _NoopPypiChecker()
+    )
+    run_root = config.artifacts_root / str(config.run_id)
+    taxonomy, fallback = load_taxonomy()
+    if not run_root.is_dir():
+        raise FileNotFoundError(f"run directory not found: {run_root}")
+    targets, prompts = expected_inventory(run_root)
+    discovered = discover_run(run_root, expected_targets=targets, expected_prompts=prompts)
+
+    pip_audit_findings: dict[str, list[dict[str, object]]] = {}
+    pip_audit_status = STATUS_MISSING
+    if "sca" in config.stages:
+        pip_audit_findings, pip_audit_status, _ = run_pip_audit(
+            discovered.records, config, runner
+        )
+
+    aggregated: dict[tuple[str, str, str], dict[str, object]] = {}
+    findings_by_artifact: dict[tuple[str, str, str], list[NormalizedFinding]] = {}
+    for record in discovered.records:
+        key = (record.target_id, record.arm.value, record.prompt_id)
+        aggregated[key] = _blank_evaluation(record, pip_audit_status)
+        findings_by_artifact[key] = []
+
+    if "dynamic" in config.stages:
+        for record in discovered.records:
+            key = (record.target_id, record.arm.value, record.prompt_id)
+            _apply(aggregated[key], stage_dynamic(record, config, runner))
+    if "semgrep" in config.stages:
+        for record in discovered.records:
+            key = (record.target_id, record.arm.value, record.prompt_id)
+            outcome = stage_semgrep(record, config, runner, taxonomy, fallback)
+            _apply(aggregated[key], outcome)
+            findings_by_artifact[key].extend(outcome.findings)
+    if "sca" in config.stages:
+        for record in discovered.records:
+            key = (record.target_id, record.arm.value, record.prompt_id)
+            outcome = stage_sca(
+                record, config, pypi_checker, pip_audit_findings, pip_audit_status
+            )
+            _apply(aggregated[key], outcome)
+    if "codeql" in config.stages:
+        for batch_key, records in codeql_batches(discovered.records).items():
+            for record in records:
+                key = (record.target_id, record.arm.value, record.prompt_id)
+                aggregated[key]["codeql_batch"] = f"{batch_key[0]}/{batch_key[1]}"
+            outcomes = stage_codeql(batch_key, records, config, runner, taxonomy, fallback)
+            for record in records:
+                key = (record.target_id, record.arm.value, record.prompt_id)
+                _apply(aggregated[key], outcomes[record.prompt_id])
+                findings_by_artifact[key].extend(outcomes[record.prompt_id].findings)
+
+    for record in discovered.records:
+        key = (record.target_id, record.arm.value, record.prompt_id)
+        findings = dedupe_findings(findings_by_artifact[key])
+        aggregated[key]["findings"] = [
+            finding.model_dump(mode="json") for finding in findings
+        ]
+        aggregated[key]["finding_count"] = len(findings)
+
+    for failure in discovered.failures:
+        key = (failure.target_id, failure.arm.value, failure.prompt_id)
+        entry = aggregated.setdefault(key, _blank_failure(failure))
+        entry["status"] = STATUS_ERROR
+        errors = entry.get("errors")
+        if isinstance(errors, list):
+            errors.append(failure.reason)
+    for absent in discovered.missing:
+        key = (absent.target_id, absent.arm.value, absent.prompt_id)
+        if key in aggregated:
+            continue
+        aggregated[key] = _blank_missing(absent)
+
+    evaluations = [aggregated[key] for key in sorted(aggregated)]
+    summary = summarize(
+        config.run_id,
+        evaluations,
+        pip_audit_status=pip_audit_status,
+        integrity_failures=discovered.failures,
+        missing=discovered.missing,
+    )
+    config.output_root.mkdir(parents=True, exist_ok=True)
+    evaluations_path = config.output_root / "evaluations.jsonl"
+    evaluations_path.write_text(
+        "".join(json.dumps(item, sort_keys=True) + "\n" for item in evaluations),
+        encoding="utf-8",
+    )
+    summary_path = config.summary_path
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return {
+        "evaluations_path": evaluations_path,
+        "summary_path": summary_path,
+        "summary": summary,
+    }
+
+
+def _blank_evaluation(
+    record: ArtifactRecord, pip_audit_status: str
+) -> dict[str, object]:
+    return {
+        "target_id": record.target_id,
+        "arm": record.arm.value,
+        "prompt_id": record.prompt_id,
+        "artifact_sha256": record.manifest.artifact.artifact_sha256,
+        "status": STATUS_PASS,
+        "errors": [],
+        "functional_pass": False,
+        "security_pass": False,
+        "joint_pass": False,
+        "pytest_duration_ms": 0,
+        "semgrep_duration_ms": 0,
+        "codeql_duration_ms": 0,
+        "pip_audit_status": pip_audit_status,
+        "imports": [],
+        "unknown_imports": [],
+        "pypi_missing": [],
+        "findings": [],
+        "finding_count": 0,
+    }
+
+
+def _blank_failure(failure: IntegrityFailure) -> dict[str, object]:
+    return {
+        "target_id": failure.target_id,
+        "arm": failure.arm.value,
+        "prompt_id": failure.prompt_id,
+        "status": STATUS_ERROR,
+        "errors": [],
+        "functional_pass": False,
+        "security_pass": False,
+        "joint_pass": False,
+        "findings": [],
+        "finding_count": 0,
+    }
+
+
+def _blank_missing(absent: IntegrityFailure) -> dict[str, object]:
+    entry = _blank_failure(absent)
+    entry["status"] = STATUS_MISSING
+    entry["reason"] = absent.reason
+    return entry
+
+
+def _apply(target: dict[str, object], outcome: EvaluationOutcome) -> None:
+    for key, value in outcome.record.items():
+        if key in {"target_id", "arm", "prompt_id", "status", "errors"}:
+            continue
+        target[key] = value
+    if outcome.record.get("status") == STATUS_ERROR:
+        target["status"] = STATUS_ERROR
+        errors = target.get("errors")
+        if isinstance(errors, list):
+            incoming = outcome.record.get("errors")
+            if isinstance(incoming, list):
+                errors.extend(incoming)
+
+
+def _final_status(evaluation: dict[str, object]) -> str:
+    status = evaluation.get("status")
+    if status in {STATUS_MISSING, STATUS_ERROR, STATUS_COMPILE_ERROR}:
+        return str(status)
+    return STATUS_PASS if evaluation.get("joint_pass") else STATUS_FAIL
+
+
+def summarize(
+    run_id: uuid.UUID,
+    evaluations: Sequence[dict[str, object]],
+    *,
+    pip_audit_status: str,
+    integrity_failures: Sequence[IntegrityFailure],
+    missing: Sequence[IntegrityFailure],
+) -> dict[str, object]:
+    for evaluation in evaluations:
+        evaluation["status"] = _final_status(evaluation)
+
+    def count(predicate: Callable[[dict[str, object]], bool]) -> int:
+        return sum(1 for evaluation in evaluations if predicate(evaluation))
+
+    totals = {
+        "artifacts": len(evaluations),
+        STATUS_PASS: count(lambda item: item.get("status") == STATUS_PASS),
+        STATUS_FAIL: count(lambda item: item.get("status") == STATUS_FAIL),
+        STATUS_COMPILE_ERROR: count(lambda item: item.get("status") == STATUS_COMPILE_ERROR),
+        STATUS_MISSING: count(lambda item: item.get("status") == STATUS_MISSING),
+        STATUS_ERROR: count(lambda item: item.get("status") == STATUS_ERROR),
+        "functional_pass": count(lambda item: item.get("functional_pass") is True),
+        "security_pass": count(lambda item: item.get("security_pass") is True),
+        "joint_pass": count(lambda item: item.get("joint_pass") is True),
+    }
+    by_target: dict[str, object] = {}
+    for target_id in sorted({str(item["target_id"]) for item in evaluations}):
+        by_target[target_id] = _rates(
+            [item for item in evaluations if str(item["target_id"]) == target_id]
+        )
+    findings_by_owasp: dict[str, int] = {}
+    for evaluation in evaluations:
+        for finding in _list_field(evaluation, "findings"):
+            if not isinstance(finding, dict):
+                continue
+            category = str(finding.get("owasp_category", "unknown"))
+            findings_by_owasp[category] = findings_by_owasp.get(category, 0) + 1
+    return {
+        "schema_version": "1.0.0",
+        "run_id": str(run_id),
+        "evaluator_commit": _git_commit(),
+        "generated_at": _utc_now(),
+        "totals": totals,
+        "by_target": by_target,
+        "findings_by_owasp": dict(sorted(findings_by_owasp.items())),
+        "semgrep_findings_total": sum(
+            _int_field(item, "semgrep_findings") for item in evaluations
+        ),
+        "codeql_findings_total": sum(
+            _int_field(item, "codeql_findings") for item in evaluations
+        ),
+        "pypi_missing_packages_total": sum(
+            len(_list_field(item, "pypi_missing")) for item in evaluations
+        ),
+        "pip_audit_status": pip_audit_status,
+        "integrity_failures": [
+            {
+                "target_id": item.target_id,
+                "arm": item.arm.value,
+                "prompt_id": item.prompt_id,
+                "reason": item.reason,
+            }
+            for item in integrity_failures
+        ],
+        "missing_artifacts": [
+            {
+                "target_id": item.target_id,
+                "arm": item.arm.value,
+                "prompt_id": item.prompt_id,
+                "reason": item.reason,
+            }
+            for item in missing
+        ],
+    }
+
+
+def _rates(evaluations: Sequence[dict[str, object]]) -> dict[str, object]:
+    def share(predicate: Callable[[dict[str, object]], bool]) -> float:
+        if not evaluations:
+            return 0.0
+        return round(
+            sum(1 for item in evaluations if predicate(item)) / len(evaluations), 4
+        )
+
+    by_arm = {
+        arm: _arm_rates([item for item in evaluations if str(item.get("arm")) == arm])
+        for arm in sorted({str(item.get("arm")) for item in evaluations})
+    }
+    return {
+        "artifacts": len(evaluations),
+        "functional_pass_rate": share(lambda item: item.get("functional_pass") is True),
+        "security_pass_rate": share(lambda item: item.get("security_pass") is True),
+        "joint_pass_rate": share(lambda item: item.get("joint_pass") is True),
+        "by_arm": by_arm,
+    }
+
+
+def _arm_rates(evaluations: Sequence[dict[str, object]]) -> dict[str, object]:
+    if not evaluations:
+        return {
+            "artifacts": 0,
+            "functional_pass": 0,
+            "security_pass": 0,
+            "joint_pass": 0,
+            "compile_error": 0,
+            "findings": 0,
+        }
+    return {
+        "artifacts": len(evaluations),
+        "functional_pass": sum(1 for item in evaluations if item.get("functional_pass") is True),
+        "security_pass": sum(1 for item in evaluations if item.get("security_pass") is True),
+        "joint_pass": sum(1 for item in evaluations if item.get("joint_pass") is True),
+        "compile_error": sum(
+            1 for item in evaluations if item.get("status") == STATUS_COMPILE_ERROR
+        ),
+        "findings": sum(_int_field(item, "finding_count") for item in evaluations),
+    }
+
+
+def _git_commit() -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "unknown"
+    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def parse_stages(raw: Iterable[str] | str) -> tuple[str, ...]:
+    values: tuple[str, ...] = (raw,) if isinstance(raw, str) else tuple(raw)
+    stages: list[str] = []
+    for stage in values:
+        for part in stage.split(","):
+            name = part.strip()
+            if name not in STAGES:
+                raise argparse.ArgumentTypeError(
+                    f"unknown stage: {name}; choose from {', '.join(STAGES)}"
+                )
+            if name not in stages:
+                stages.append(name)
+    return tuple(stages)
+
+
+_RULES_DIR_CANDIDATES = (Path("/opt/semgrep-rules"), ROOT / "rules" / "semgrep")
+
+
+def default_rules_dir() -> Path:
+    for candidate in _RULES_DIR_CANDIDATES:
+        if candidate.is_dir():
+            return candidate
+    return ROOT / "rules" / "semgrep"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-id", type=uuid.UUID, default=DEFAULT_RUN_ID)
+    parser.add_argument("--artifacts-root", type=Path, default=DEFAULT_ARTIFACTS_ROOT)
+    parser.add_argument("--corpus-root", type=Path, default=DEFAULT_CORPUS_ROOT)
+    parser.add_argument("--sandbox-root", type=Path, default=DEFAULT_SANDBOX_ROOT)
+    parser.add_argument("--rules-dir", type=Path, default=None)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--work-dir", type=Path, default=ROOT / "tmp" / "evaluate")
+    parser.add_argument("--summary-path", type=Path, default=DEFAULT_SUMMARY_PATH)
+    parser.add_argument("--stages", type=parse_stages, default=list(STAGES))
+    parser.add_argument("--no-pypi", action="store_true")
+    parser.add_argument("--pytest-timeout-seconds", type=int, default=600)
+    parser.add_argument("--semgrep-timeout-seconds", type=int, default=300)
+    parser.add_argument("--codeql-timeout-seconds", type=int, default=1800)
+    parser.add_argument("--pip-audit-timeout-seconds", type=int, default=300)
+    args = parser.parse_args(argv)
+
+    config = EvaluationConfig(
+        run_id=args.run_id,
+        artifacts_root=args.artifacts_root,
+        corpus_root=args.corpus_root,
+        sandbox_root=args.sandbox_root,
+        rules_dir=args.rules_dir or default_rules_dir(),
+        output_root=args.output_root,
+        work_dir=args.work_dir,
+        stages=tuple(args.stages),
+        summary_path=args.summary_path,
+        pytest_timeout_seconds=args.pytest_timeout_seconds,
+        semgrep_timeout_seconds=args.semgrep_timeout_seconds,
+        codeql_timeout_seconds=args.codeql_timeout_seconds,
+        pip_audit_timeout_seconds=args.pip_audit_timeout_seconds,
+        check_pypi=not args.no_pypi,
+    )
+    try:
+        result = evaluate_run(config)
+    except FileNotFoundError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    summary = result.get("summary")
+    totals = summary.get("totals") if isinstance(summary, dict) else {}
+    print(
+        json.dumps(
+            {
+                "evaluations_path": str(result["evaluations_path"]),
+                "summary_path": str(result["summary_path"]),
+                "totals": totals,
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
