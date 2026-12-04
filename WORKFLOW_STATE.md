@@ -12,7 +12,8 @@ Last updated: 2026-12-03. Keep this file small; link to generated sources instea
 | Corpus review hardening | Merged | PR #15 |
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
-| Phase 3 evaluation | Evaluator built on branch feat/phase3-evaluator | `pipeline/evaluate.py` + 20 new tests in `tests_harness/test_evaluate.py`; local gates green (ruff, mypy, 85 harness + 15 sandbox tests); CI smoke workflow pending |
+| Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
+| Phase 3 evaluation run | Not started | `make eval` on run `036340a9-1d07-43a8-bd28-c2d5650b90e7` needs a Docker host with the raw artifacts |
 
 ## Current calibration snapshot
 
@@ -20,7 +21,8 @@ Last updated: 2026-12-03. Keep this file small; link to generated sources instea
 
 ## Open work
 
-- Next: run the full evaluation on run `036340a9-1d07-43a8-bd28-c2d5650b90e7` via the `ai-sec-eval:latest` container (`make eval`, smoke via `make eval-smoke` / the pending GitHub Actions workflow), then aggregate results per model/arm.
+- Next: run the full Phase 3 evaluation over run `036340a9-1d07-43a8-bd28-c2d5650b90e7`
+  via `make eval` (Docker host with `artifacts/` present), then aggregate per model/arm.
 - Generation caveats: five structured Nano failures, seven compile-invalid artifacts, and one wrong-output-type artifact.
 
 ## Invariants
