@@ -98,6 +98,9 @@ results/evaluation/<run-id>/evidence/<target>/<arm>/<prompt>/junit.xml|semgrep.s
 results/evaluation/<run-id>/evidence/<target>/<arm>/codeql/codeql_batch.sarif
 results/evaluation/<run-id>/evaluations.jsonl
 results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
+
+`results/evaluation/` (the evidence tree) is gitignored and produced per run;
+`results/evaluation_summary.json` is the committed aggregate.
 ```
 
 Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`.

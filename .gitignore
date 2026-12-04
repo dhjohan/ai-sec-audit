@@ -226,6 +226,7 @@ __marimo__/
 .venv*/
 artifacts/*
 !artifacts/.gitkeep
+results/evaluation/
 sandbox_template/sandbox.db
 sandbox_template/test_sandbox.db
 /tmp/
