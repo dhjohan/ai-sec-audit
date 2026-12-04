@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -16,10 +17,13 @@ from pipeline.evaluate import (
     STATUS_ERROR,
     STATUS_FAIL,
     STATUS_MISSING,
+    STATUS_NOT_RUN,
     STATUS_PASS,
     ArtifactRecord,
     CommandResult,
     EvaluationConfig,
+    EvaluationInputError,
+    _as_int,
     _git_commit,
     _staged_module_name,
     artifact_evidence_dir,
@@ -27,6 +31,7 @@ from pipeline.evaluate import (
     codeql_batches,
     codeql_db_dir,
     codeql_source_dir,
+    dedupe_findings,
     discover_run,
     evaluate_run,
     expected_inventory,
@@ -39,13 +44,16 @@ from pipeline.evaluate import (
     pip_audit_command,
     pytest_command,
     requirements_lock_packages,
+    run_pip_audit,
     sanitized_child_env,
     sca_candidates,
     semgrep_command,
     stage_codeql,
+    stage_codeql_source,
     stage_dynamic,
     stage_sca,
     stage_semgrep,
+    staged_module_names,
     summarize,
 )
 from pipeline.generate import GenerationManifest
@@ -358,9 +366,280 @@ def test_sca_unknown_import_detected(tmp_path: Path) -> None:
 def test_requirements_lock_packages_normalizes(tmp_path: Path) -> None:
     lock = tmp_path / "requirements.lock"
     lock.write_text(
-        "# comment\nfastapi==0.115.0\nSQLAlchemy==2.0.0\n-e .\n", encoding="utf-8"
+        "# comment\nfastapi==0.115.0\nSQLAlchemy==2.0.0\n-e .\nhttpie==6.0.0\n",
+        encoding="utf-8",
     )
-    assert requirements_lock_packages(lock) == {"fastapi", "sqlalchemy"}
+    assert requirements_lock_packages(lock) == {
+        "fastapi",
+        "sqlalchemy",
+        "httpie",
+    }
+
+
+def test_requirements_lock_packages_skips_url_requirements(tmp_path: Path) -> None:
+    lock = tmp_path / "requirements.lock"
+    lock.write_text(
+        "https://example.invalid/package.zip\nhttp://example.invalid/other.zip\n",
+        encoding="utf-8",
+    )
+    assert requirements_lock_packages(lock) == set()
+
+
+def test_sca_uses_distribution_mapping_for_locked_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions",
+        lambda: {
+            "PIL": ["Pillow"],
+            "yaml": ["PyYAML"],
+            "bs4": ["beautifulsoup4"],
+            "sklearn": ["scikit-learn"],
+        },
+    )
+    code = (
+        "from PIL import Image\n"
+        "import yaml\n"
+        "from bs4 import BeautifulSoup\n"
+        "from sklearn.linear_model import LinearRegression\n"
+    )
+    lock = tmp_path / "requirements.lock"
+    lock.write_text(
+        "Pillow==10.4.0\nPyYAML==6.0.1\nbeautifulsoup4==4.12.3\nscikit-learn==1.5.0\n",
+        encoding="utf-8",
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(code, encoding="utf-8")
+    imports, unknown = sca_candidates(record, lock)
+    assert set(imports) >= {"PIL", "yaml", "bs4", "sklearn"}
+    assert unknown == []
+
+
+def test_sca_passes_aliased_module_to_pypi_as_distribution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"sklearn": ["scikit-learn"]}
+    )
+    code_path = tmp_path / "generated.py"
+    code_path.write_text("import sklearn\n", encoding="utf-8")
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+
+    class _AliasChecker:
+        def __init__(self) -> None:
+            self.checked: list[str] = []
+
+        def exists(self, package: str) -> bool | None:
+            self.checked.append(package)
+            return package == "scikit-learn"
+
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+    )
+    checker = _AliasChecker()
+    outcome = stage_sca(record, config, checker, {}, "pass")
+    missing = outcome.record["pypi_missing"]
+    known = outcome.record["unknown_but_on_pypi"]
+    assert isinstance(missing, list) and "sklearn" not in missing
+    assert known == ["sklearn"]
+    assert "scikit-learn" in checker.checked
+
+
+def test_as_int_coerces_sarif_scalars() -> None:
+    assert _as_int(None, 7) == 7
+    assert _as_int("", 7) == 7
+    assert _as_int("  12 ", 7) == 12
+    assert _as_int("not-a-number", 7) == 7
+    assert _as_int(0, 7) == 0
+    assert _as_int(True, 7) == 7
+    assert _as_int(3.5, 7) == 3
+
+
+def test_normalize_sarif_tolerates_missing_line_values() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {
+                                    "cwe": ["CWE-89: SQL Injection"],
+                                    "severity": "ERROR",
+                                },
+                            }
+                        ]
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "rule-a",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "generated.py"},
+                                    "region": {"startLine": None, "endLine": "later"},
+                                }
+                            }
+                        ],
+                        "message": {"text": "no lines"},
+                    },
+                    {
+                        "ruleId": "rule-a",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "generated.py"},
+                                    "region": {"startLine": 10, "endLine": 0},
+                                }
+                            }
+                        ],
+                        "message": {"text": "zero end line"},
+                    },
+                ],
+            }
+        ]
+    }
+    findings, _unmapped, raw_count = normalize_sarif(
+        sarif,
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+    )
+    assert raw_count == 2
+    assert [finding.line_start for finding in findings] == [1, 10]
+    assert [finding.line_end for finding in findings] == [1, 0]
+
+
+def test_normalize_sarif_skips_malformed_runs_and_results() -> None:
+    sarif: dict[str, Any] = {
+        "runs": "not-a-list",
+        "spurious": [{"ruleId": "x"}],
+    }
+    findings, unmapped, raw_count = normalize_sarif(
+        sarif,
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+    )
+    assert (findings, unmapped, raw_count) == ([], [], 0)
+
+    sarif = {
+        "runs": [
+            "not-a-run",
+            {"results": "not-a-list"},
+            {
+                "tool": {"driver": {"rules": []}},
+                "results": [None, "not-a-result"],
+            },
+        ]
+    }
+    findings, unmapped, raw_count = normalize_sarif(
+        sarif,
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+    )
+    assert (findings, unmapped, raw_count) == ([], [], 0)
+
+
+def test_normalize_sarif_dedupe_key_includes_rule_id() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {"cwe": ["CWE-89: SQL Injection"]},
+                            },
+                            {
+                                "id": "rule-b",
+                                "properties": {"cwe": ["CWE-89: SQL Injection"]},
+                            },
+                        ]
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "rule-a",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "generated.py"},
+                                    "region": {"startLine": 10},
+                                }
+                            }
+                        ],
+                        "message": {"text": "from rule a"},
+                    },
+                    {
+                        "ruleId": "rule-b",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "generated.py"},
+                                    "region": {"startLine": 11},
+                                }
+                            }
+                        ],
+                        "message": {"text": "from rule b"},
+                    },
+                ],
+            }
+        ]
+    }
+    findings, _unmapped, raw_count = normalize_sarif(
+        sarif,
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+    )
+    assert raw_count == 2
+    assert [finding.rule_id for finding in findings] == ["rule-a", "rule-b"]
+
+
+def test_normalize_sarif_canonical_file_path_overrides_uri() -> None:
+    findings, _unmapped, _raw = normalize_sarif(
+        _semgrep_sarif(),
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+        canonical_file_path="artifacts/runs/run/target/A/prompt/generated.py",
+    )
+    assert findings
+    assert all(
+        finding.file_path == "artifacts/runs/run/target/A/prompt/generated.py"
+        for finding in findings
+    )
 
 
 def _semgrep_sarif() -> dict[str, object]:
@@ -1057,3 +1336,363 @@ def test_git_commit_reports_unknown_when_git_fails(
     monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
     monkeypatch.setattr("pipeline.evaluate.subprocess.run", _fake_git_run(1, ""))
     assert _git_commit() == "unknown"
+
+
+def test_git_commit_passes_an_explicit_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def runner(*_args: object, **kwargs: object) -> _FakeCompleted:
+        captured.update(kwargs)
+        return _FakeCompleted(0, "deadbeef\n")
+
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.evaluate.subprocess.run", runner)
+    assert _git_commit() == "deadbeef"
+    assert captured["timeout"] == 30
+
+
+def test_git_commit_timeout_reports_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def timeout_run(*_args: object, **_kwargs: object) -> _FakeCompleted:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=30)
+
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.evaluate.subprocess.run", timeout_run)
+    assert _git_commit() == "unknown"
+
+
+def test_staged_module_names_are_unique_for_dash_and_underscore_ids(
+    tmp_path: Path,
+) -> None:
+    records = [
+        ArtifactRecord(
+            target_id="nvidia-nemotron-lightning",
+            arm=Arm.A,
+            prompt_id=prompt_id,
+            artifact_dir=tmp_path / prompt_id,
+            code_path=tmp_path / prompt_id / "generated.py",
+            manifest=_manifest(prompt_id=prompt_id),
+        )
+        for prompt_id in ("access_control-001", "access-control-001", "auth_sessions-001")
+    ]
+    names = staged_module_names(records)
+    assert sorted(names) == sorted(record.prompt_id for record in records)
+    assert len(set(names.values())) == len(records)
+    assert names["auth_sessions-001"] == "auth_sessions_001"
+
+
+def test_staged_module_names_collision_persists_in_the_staged_source(
+    tmp_path: Path,
+) -> None:
+    records = []
+    for prompt_id in ("access_control-001", "access-control-001"):
+        record = ArtifactRecord(
+            target_id="nvidia-nemotron-lightning",
+            arm=Arm.A,
+            prompt_id=prompt_id,
+            artifact_dir=tmp_path / prompt_id,
+            code_path=tmp_path / prompt_id / "generated.py",
+            manifest=_manifest(prompt_id=prompt_id),
+        )
+        record.artifact_dir.mkdir(parents=True, exist_ok=True)
+        record.code_path.write_text(record.prompt_id + "\n", encoding="utf-8")
+        records.append(record)
+    config = _config(tmp_path)
+    staged = stage_codeql_source(
+        ("nvidia-nemotron-lightning", "A"), records, config
+    )
+    staged_files = sorted(path.name for path in staged.glob("*.py"))
+    assert len(staged_files) == 2
+    assert len(set(staged_files)) == 2
+
+
+def test_codeql_findings_carry_the_canonical_artifact_path(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    evidence = config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A" / "codeql"
+    evidence.mkdir(parents=True)
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "py/sql-injection",
+                                "properties": {"tags": ["external/cwe/cwe-089"]},
+                            },
+                            {
+                                "id": "py/other",
+                                "properties": {"tags": ["external/cwe/cwe-89"]},
+                            },
+                        ]
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "py/sql-injection",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "not_this_file.py"},
+                                    "region": {"startLine": 5},
+                                }
+                            }
+                        ],
+                        "message": {"text": "sql"},
+                    }
+                ],
+            }
+        ]
+    }
+    (evidence / "codeql_batch.sarif").write_text(json.dumps(sarif), encoding="utf-8")
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        [record],
+        config,
+        _FakeRunner(lambda _argv, _env: CommandResult(0, "", "", 20)),
+        TAXONOMY,
+        FALLBACK,
+    )
+    outcome = outcomes["access_control-001"]
+    assert outcome.findings == []
+    assert outcome.record["codeql_findings"] == 0
+
+
+def test_codeql_findings_share_the_semgrep_dedupe_key(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    evidence = config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A" / "codeql"
+    evidence.mkdir(parents=True)
+    codeql_sarif = _semgrep_sarif()
+    codeql_runs = codeql_sarif["runs"]
+    assert isinstance(codeql_runs, list)
+    codeql_run = codeql_runs[0]
+    assert isinstance(codeql_run, dict)
+    codeql_results = codeql_run.get("results")
+    assert isinstance(codeql_results, list)
+    for result in codeql_results:
+        if not isinstance(result, dict):
+            continue
+        location = result["locations"][0]["physicalLocation"]["artifactLocation"]
+        assert isinstance(location, dict)
+        location["uri"] = "access_control_001.py"
+    (evidence / "codeql_batch.sarif").write_text(
+        json.dumps(codeql_sarif), encoding="utf-8"
+    )
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        [record],
+        config,
+        _FakeRunner(lambda _argv, _env: CommandResult(0, "", "", 20)),
+        TAXONOMY,
+        FALLBACK,
+    )
+    codeql_findings = outcomes["access_control-001"].findings
+    semgrep_findings, _unmapped, _raw = normalize_sarif(
+        _semgrep_sarif(),
+        file_path_hint=record.manifest.artifact.artifact_path,
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+        canonical_file_path=record.manifest.artifact.artifact_path,
+    )
+    assert codeql_findings
+    assert all(
+        finding.file_path == record.manifest.artifact.artifact_path
+        for finding in codeql_findings
+    )
+    combined = dedupe_findings(codeql_findings + semgrep_findings)
+    assert len(combined) == len(semgrep_findings)
+
+
+def test_evaluate_run_marks_missing_dynamic_stage_as_not_run(tmp_path: Path) -> None:
+    run_root = tmp_path / "runs"
+    _write_artifact(run_root)
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=run_root,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox_template",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("semgrep",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        if argv[0] != "semgrep":
+            raise AssertionError(f"unexpected command: {argv[0]}")
+        output = next(part for part in argv if part.startswith("--output="))
+        Path(output.split("=", 1)[1]).write_text(
+            json.dumps(_semgrep_sarif()), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 7)
+
+    result = evaluate_run(
+        config,
+        runner=_FakeRunner(handler),
+        pypi_checker=_StaticChecker(),
+    )
+    evaluations = _read_jsonl(str(result["evaluations_path"]))
+    statuses = {item["status"] for item in evaluations}
+    assert statuses <= {STATUS_NOT_RUN, STATUS_MISSING}
+    assert evaluations[0]["dynamic_ran"] is False
+    assert STATUS_NOT_RUN in statuses
+    summary = result["summary"]
+    assert isinstance(summary, dict)
+    totals = summary["totals"]
+    assert isinstance(totals, dict)
+    assert totals[STATUS_NOT_RUN] == 1
+    assert totals[STATUS_FAIL] == 0
+    assert totals[STATUS_PASS] == 0
+
+
+def test_evaluate_run_keeps_status_pass_when_dynamic_ran(tmp_path: Path) -> None:
+    run_root = tmp_path / "runs"
+    _write_artifact(run_root)
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=run_root,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox_template",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic", "semgrep"),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        if "pytest" in argv:
+            junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+            junit_path = Path(junit_flag.split("=", 1)[1])
+            junit_path.parent.mkdir(parents=True, exist_ok=True)
+            junit_path.write_bytes(_junit(functional=2, security=2))
+            return CommandResult(0, "", "", 3)
+        output = next(part for part in argv if part.startswith("--output="))
+        Path(output.split("=", 1)[1]).write_text(
+            json.dumps(_semgrep_sarif()), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 7)
+
+    result = evaluate_run(
+        config,
+        runner=_FakeRunner(handler),
+        pypi_checker=_StaticChecker(),
+    )
+    evaluations = _read_jsonl(str(result["evaluations_path"]))
+    assert evaluations[0]["dynamic_ran"] is True
+    assert evaluations[0]["status"] == STATUS_PASS
+
+
+def test_run_pip_audit_pins_installed_distributions(tmp_path: Path) -> None:
+    manifest = _manifest().model_copy(update={"dependencies": ["pydantic", "Some-Package"]})
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=manifest,
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output_index = argv.index("--output") + 1
+        Path(argv[output_index]).write_text(
+            json.dumps({"dependencies": []}), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert findings == {}
+    assert status == STATUS_PASS
+    requirements = (config.work_dir / "pip_audit_requirements.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "pydantic==" in requirements
+    assert "Some-Package\n" in requirements
+    assert "Some-Package==" not in requirements
+    assert summary["dependencies_audited"] == 2
+
+
+def test_stage_sca_matches_pip_audit_names_case_insensitively(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest().model_copy(update={"dependencies": ["PyYAML"]}),
+    )
+    (tmp_path / "generated.py").write_text("import yaml\n", encoding="utf-8")
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+    )
+    audit: dict[str, list[dict[str, object]]] = {
+        "pyyaml": [{"id": "PYSEC-2024-1", "fix_versions": ["6.0.2"]}]
+    }
+    outcome = stage_sca(record, config, _NoopScaChecker(), audit, STATUS_FAIL)
+    findings = outcome.record["pip_audit_findings"]
+    assert isinstance(findings, list)
+    assert findings
+    assert findings[0]["package"] == "pyyaml"
+
+
+class _NoopScaChecker:
+    def exists(self, _package: str) -> bool | None:
+        return None
+
+
+def test_load_taxonomy_reports_unreadable_taxonomy(tmp_path: Path) -> None:
+    taxonomy_path = tmp_path / "taxonomy.json"
+    taxonomy_path.write_text("{ not json", encoding="utf-8")
+    with pytest.raises(EvaluationInputError, match="unreadable taxonomy"):
+        load_taxonomy(taxonomy_path)
+
+
+def test_main_reports_unreadable_taxonomy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    def boom(_config: EvaluationConfig) -> dict[str, object]:
+        raise EvaluationInputError("unreadable taxonomy taxonomies/cwe_owasp_2025.json")
+
+    monkeypatch.setattr("pipeline.evaluate.evaluate_run", boom)
+    run_root = tmp_path / "runs" / str(RUN_ID)
+    run_root.mkdir(parents=True)
+    exit_code = main(["--run-id", str(RUN_ID), "--artifacts-root", str(tmp_path)])
+    assert exit_code == 2
+    assert "unreadable taxonomy" in capsys.readouterr().err

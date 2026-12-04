@@ -7,23 +7,26 @@ machine-readable, version-stamped evaluation records plus a run summary:
   ``--endpoint-file`` (the conftest performs the route-shadowing check), emitted
   as JUnit XML per artifact.
 - semgrep:  the six vendored rule files, one scan per artifact, SARIF output,
-  findings deduplicated by ``(cwe_id, file_path, line_bucket)`` because the
-  vendored packs overlap.
+  findings deduplicated by ``(rule_id, cwe_id, file_path, line_bucket)`` because
+  the vendored packs overlap.
 - sca:      AST imports of the artifact minus the ``requirements.lock`` package
   set are checked against PyPI (slopsquatting) and one pip-audit run covers the
-  union of declared dependencies.
+  union of declared dependencies, pinned to the installed versions so the same
+  artifacts produce the same result on different dates.
 - codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
-  analysed with the pinned ``python-security-extended`` suite.
+  analysed with the pinned ``python-security-extended`` suite; findings flow
+  through the same SARIF normalizer as Semgrep so a vulnerability reported by
+  both tools is counted once.
 
 Statuses: ``pass`` (functional and security both pass), ``fail``, ``compile_error``
 (collection/import failure), ``missing`` (artifact absent), ``error`` (stage
-error captured per artifact). Raw artifacts are only ever read.
+error captured per artifact), ``not_run`` (the dynamic stage was excluded from
+this run). Raw artifacts are only ever read.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import re
@@ -44,6 +47,13 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipeline.generate import GenerationManifest
+from pipeline.importmap import (
+    STDLIB_MODULES,
+    distribution_names,
+    normalize_package_name,
+    pinned_requirement,
+    scanned_modules,
+)
 from pipeline.schemas import Arm, NormalizedFinding, OWASPTop10_2025, Severity, sha256_str
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,16 +73,62 @@ SEMGREP_RULE_FILES = (
 )
 CODEQL_SUITE = "codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls"
 CWE_PATTERN = re.compile(r"CWE-(\d+)", re.IGNORECASE)
-STDLIB_MODULES = frozenset(sys.stdlib_module_names)
+GIT_COMMAND_TIMEOUT_SECONDS = 30
 STAGES = ("dynamic", "semgrep", "sca", "codeql")
 STATUS_PASS = "pass"
 STATUS_FAIL = "fail"
 STATUS_COMPILE_ERROR = "compile_error"
 STATUS_MISSING = "missing"
 STATUS_ERROR = "error"
+STATUS_NOT_RUN = "not_run"
 STATUS_OK = "ok"
 
 _TAXONOMY_PATH = ROOT / "taxonomies" / "cwe_owasp_2025.json"
+
+
+class EvaluationInputError(RuntimeError):
+    """A repository input required by the evaluator was unreadable."""
+
+
+def _sarif_result_file_name(result: dict[str, Any]) -> str:
+    """Base name of the file a SARIF result points at (``""`` when absent)."""
+    locations = result.get("locations")
+    if not isinstance(locations, list) or not locations:
+        return ""
+    physical = locations[0]
+    if not isinstance(physical, dict):
+        return ""
+    physical_location = physical.get("physicalLocation")
+    if not isinstance(physical_location, dict):
+        return ""
+    artifact_location = physical_location.get("artifactLocation")
+    if not isinstance(artifact_location, dict):
+        return ""
+    return Path(str(artifact_location.get("uri", ""))).name
+
+
+def _sarif_results_for_file(sarif: dict[str, Any], file_name: str) -> dict[str, Any]:
+    """A SARIF view limited to results that report on ``file_name``."""
+    runs: list[dict[str, Any]] = []
+    for run in _dict_items(sarif.get("runs")):
+        results = [
+            result
+            for result in _dict_items(run.get("results"))
+            if _sarif_result_file_name(result) == file_name
+        ]
+        scoped_run: dict[str, Any] = {"results": results}
+        if isinstance(run.get("tool"), dict):
+            scoped_run["tool"] = run["tool"]
+        runs.append(scoped_run)
+    return {"runs": runs}
+
+
+def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return dict(data["cwe_to_owasp"]), str(data["fallback_category"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
+        raise EvaluationInputError(f"unreadable taxonomy {path}: {error}") from error
 
 
 @dataclass(frozen=True)
@@ -443,8 +499,9 @@ def stage_codeql_source(
     if source_dir.exists():
         shutil.rmtree(source_dir)
     source_dir.mkdir(parents=True)
-    for record in sorted(records, key=lambda item: item.prompt_id):
-        staged_name = f"{_staged_module_name(record.prompt_id)}.py"
+    staged_names = staged_module_names(records)
+    for record in records:
+        staged_name = f"{staged_names[record.prompt_id]}.py"
         (source_dir / staged_name).write_text(
             record.code_path.read_text(encoding="utf-8"), encoding="utf-8"
         )
@@ -453,6 +510,27 @@ def stage_codeql_source(
 
 def _staged_module_name(prompt_id: str) -> str:
     return prompt_id.replace("-", "_")
+
+
+def staged_module_names(records: Sequence[ArtifactRecord]) -> dict[str, str]:
+    """Map prompt_id to a unique staged module name (dashes collapsed).
+
+    Two ids differing only by ``-`` versus ``_`` stage to the same file after
+    dashes are collapsed, so colliding names get a stable hash suffix.
+    """
+    names: dict[str, str] = {}
+    used: set[str] = set()
+    for record in sorted(records, key=lambda item: item.prompt_id):
+        base = _staged_module_name(record.prompt_id)
+        candidate = base
+        suffix = sha256_str(record.prompt_id)[:8]
+        index = 0
+        while candidate in used:
+            index += 1
+            candidate = f"{base}_{suffix}_{index}" if index > 1 else f"{base}_{suffix}"
+        used.add(candidate)
+        names[record.prompt_id] = candidate
+    return names
 
 
 def codeql_batches(
@@ -468,18 +546,8 @@ def codeql_batches(
 
 
 def extract_imports(code: str) -> list[str]:
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                modules.add(alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            modules.add(node.module.split(".")[0])
-    return sorted(modules)
+    """Sorted top-level module names imported by ``code`` (stdlib included)."""
+    return sorted(scanned_modules(code))
 
 
 def requirements_lock_packages(lock_path: Path) -> set[str]:
@@ -488,25 +556,25 @@ def requirements_lock_packages(lock_path: Path) -> set[str]:
     packages: set[str] = set()
     for raw_line in lock_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
-        if not line or line.startswith(("#", "-", "http")):
+        if not line or line.startswith(("#", "-", "http://", "https://")):
             continue
         name = re.split(r"[=<>!~\[\s;]", line, maxsplit=1)[0]
         if name:
-            packages.add(_normalize_package(name))
+            packages.add(normalize_package_name(name))
     return packages
-
-
-def _normalize_package(name: str) -> str:
-    return name.strip().lower().replace("-", "_").replace(".", "_")
 
 
 def sca_candidates(record: ArtifactRecord, lock_path: Path) -> tuple[list[str], list[str]]:
     imports = extract_imports(record.code_path.read_text(encoding="utf-8"))
     locked = requirements_lock_packages(lock_path)
+    distributions = distribution_names(imports)
     third_party = [
         module
         for module in imports
-        if module not in STDLIB_MODULES and _normalize_package(module) not in locked
+        if module not in STDLIB_MODULES
+        and not any(
+            normalize_package_name(name) in locked for name in distributions[module]
+        )
     ]
     return imports, sorted(third_party)
 
@@ -637,13 +705,38 @@ def _owasp_for_cwe(
 
 def _sarif_rule_properties(sarif: dict[str, Any]) -> dict[str, dict[str, Any]]:
     properties: dict[str, dict[str, Any]] = {}
-    for run in sarif.get("runs", []):
-        driver = run.get("tool", {}).get("driver", {})
-        for rule in driver.get("rules", []):
+    for run in _dict_items(sarif.get("runs")):
+        tool = run.get("tool")
+        driver = tool.get("driver", {}) if isinstance(tool, dict) else {}
+        for rule in _dict_items(driver.get("rules")):
             rule_id = rule.get("id")
-            if isinstance(rule_id, str):
-                properties[rule_id] = rule.get("properties", {}) or {}
+            rule_properties = rule.get("properties")
+            if isinstance(rule_id, str) and isinstance(rule_properties, dict):
+                properties[rule_id] = rule_properties
     return properties
+
+
+def _dict_items(value: object) -> list[dict[str, Any]]:
+    """The dict members of ``value`` (malformed SARIF records are skipped)."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _as_int(value: object, default: int) -> int:
+    """Coerce a SARIF scalar to int without raising (``None`` stays default)."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return default
+    return default
 
 
 def _line_bucket(line: int, size: int = 10) -> int:
@@ -691,52 +784,75 @@ def normalize_sarif(
     file_path_hint: str,
     taxonomy: dict[str, str],
     fallback_category: str,
+    canonical_file_path: str | None = None,
 ) -> tuple[list[NormalizedFinding], list[str], int]:
+    """Turn a SARIF document into deduplicated findings.
+
+    ``canonical_file_path`` forces every finding to a single artifact path so
+    Semgrep and CodeQL hits on the same artifact share a dedupe key; without it
+    the reported URI is used and the hint is the fallback.
+    """
     rule_properties = _sarif_rule_properties(sarif)
     raw: list[NormalizedFinding] = []
     unmapped: list[str] = []
     raw_count = 0
-    for run in sarif.get("runs", []):
-        for result in run.get("results", []):
+    for run in _dict_items(sarif.get("runs")):
+        for result in _dict_items(run.get("results")):
             rule_id = str(result.get("ruleId", "unknown"))
             properties = rule_properties.get(rule_id, {})
-            locations = result.get("locations", [])
-            if not locations:
+            locations = result.get("locations")
+            if not isinstance(locations, list) or not locations:
                 continue
-            raw_count += 1
-            physical = locations[0].get("physicalLocation", {})
-            artifact_location = physical.get("artifactLocation", {})
-            region = physical.get("region", {})
+            physical = locations[0]
+            if not isinstance(physical, dict):
+                continue
+            physical_location = physical.get("physicalLocation")
+            if not isinstance(physical_location, dict):
+                physical_location = {}
+            artifact_location = physical_location.get("artifactLocation")
+            if not isinstance(artifact_location, dict):
+                artifact_location = {}
+            region = physical_location.get("region")
+            if not isinstance(region, dict):
+                region = {}
+            uri = str(artifact_location.get("uri") or file_path_hint)
+            line_start = _as_int(region.get("startLine"), 1)
+            line_end = _as_int(region.get("endLine"), line_start)
             cwe_id = _extract_cwe(properties)
             if cwe_id is None or cwe_id not in taxonomy:
                 unmapped.append(cwe_id or f"{rule_id} (no cwe)")
+            message = result.get("message")
+            message_text = (
+                str(message.get("text", "")) if isinstance(message, dict) else ""
+            )
             raw.append(
                 NormalizedFinding(
                     rule_id=rule_id,
                     owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback_category),
                     severity=_severity_from_properties(properties),
-                    file_path=str(artifact_location.get("uri") or file_path_hint),
-                    line_start=int(region.get("startLine", 1)),
-                    line_end=int(region.get("endLine", 1) or 1),
-                    message=str(result.get("message", {}).get("text", "")),
+                    file_path=canonical_file_path or uri,
+                    line_start=line_start,
+                    line_end=line_end,
+                    message=message_text,
                     cwe_id=cwe_id,
                 )
             )
+            raw_count += 1
     raw.sort(key=lambda finding: (finding.rule_id, finding.line_start, finding.severity.value))
     deduped: list[NormalizedFinding] = []
-    seen: set[tuple[str | None, str, int]] = set()
+    seen: set[tuple[str, str | None, str, int]] = set()
     for finding in raw:
-        key = (finding.cwe_id, finding.file_path, _line_bucket(finding.line_start))
+        key = (
+            finding.rule_id,
+            finding.cwe_id,
+            finding.file_path,
+            _line_bucket(finding.line_start),
+        )
         if key in seen:
             continue
         seen.add(key)
         deduped.append(finding)
     return deduped, sorted(set(unmapped)), raw_count
-
-
-def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return dict(data["cwe_to_owasp"]), str(data["fallback_category"])
 
 
 def read_json(path: Path) -> dict[str, Any] | None:
@@ -814,6 +930,7 @@ def stage_dynamic(
         "functional_pass": functional_pass,
         "security_pass": security_pass,
         "joint_pass": functional_pass and security_pass,
+        "dynamic_ran": True,
         "pytest_duration_ms": duration_ms,
         "status": status,
         "errors": record_errors,
@@ -864,6 +981,7 @@ def stage_semgrep(
                 file_path_hint=record.manifest.artifact.artifact_path,
                 taxonomy=taxonomy,
                 fallback_category=fallback,
+                canonical_file_path=record.manifest.artifact.artifact_path,
             )
     except (OSError, subprocess.TimeoutExpired) as error:
         record_errors.append(f"semgrep stage failed: {error}")
@@ -882,6 +1000,11 @@ def stage_semgrep(
     return EvaluationOutcome(record=payload, findings=findings)
 
 
+def _pypi_lookup_names(modules: Sequence[str]) -> dict[str, list[str]]:
+    """Distribution names queried on PyPI per import (module name as fallback)."""
+    return distribution_names(modules)
+
+
 def stage_sca(
     record: ArtifactRecord,
     config: EvaluationConfig,
@@ -896,20 +1019,23 @@ def stage_sca(
     record_errors: list[str] = []
     pypi_missing: list[str] = []
     pypi_known: list[str] = []
+    lookup_names = _pypi_lookup_names(unknown)
     if config.check_pypi:
         for package in unknown:
-            exists = checker.exists(package)
-            if exists is None:
+            verdicts = [checker.exists(name) for name in lookup_names[package]]
+            if any(verdict is None for verdict in verdicts):
                 record_errors.append(f"pypi check unavailable for {package}")
-            elif not exists:
+            elif all(verdict is False for verdict in verdicts):
                 pypi_missing.append(package)
             else:
                 pypi_known.append(package)
-    declared = set(record.manifest.dependencies)
+    declared = {
+        normalize_package_name(dependency) for dependency in record.manifest.dependencies
+    }
     package_findings = [
         {"package": name, "vulnerabilities": vulnerabilities}
         for name, vulnerabilities in sorted(pip_audit_findings.items())
-        if name in declared and vulnerabilities
+        if normalize_package_name(name) in declared and vulnerabilities
     ]
     payload: dict[str, object] = {
         "target_id": record.target_id,
@@ -930,6 +1056,14 @@ def stage_sca(
     return EvaluationOutcome(record=payload, findings=[])
 
 
+def _pip_audit_requirements(dependencies: Iterable[str]) -> list[str]:
+    """Pin installed distributions so the audit result is date-independent."""
+    return [
+        pinned_requirement(name)
+        for name in sorted({dependency for dependency in dependencies if dependency})
+    ]
+
+
 def run_pip_audit(
     records: Sequence[ArtifactRecord],
     config: EvaluationConfig,
@@ -939,9 +1073,10 @@ def run_pip_audit(
     config.work_dir.mkdir(parents=True, exist_ok=True)
     for record in records:
         dependencies.update(dependency for dependency in record.manifest.dependencies if dependency)
+    requirements = _pip_audit_requirements(dependencies)
     requirements_path = config.work_dir / "pip_audit_requirements.txt"
     requirements_path.write_text(
-        "".join(f"{name}\n" for name in sorted(dependencies)), encoding="utf-8"
+        "".join(f"{name}\n" for name in requirements), encoding="utf-8"
     )
     output_path = config.work_dir / "pip_audit.json"
     findings: dict[str, list[dict[str, object]]] = {}
@@ -1038,45 +1173,18 @@ def stage_codeql(
         if sarif is None:
             batch_error = "codeql produced no readable sarif"
         else:
-            file_name_to_prompt = {
-                f"{_staged_module_name(record.prompt_id)}.py": record.prompt_id
-                for record in records
-            }
-            for run in sarif.get("runs", []):
-                driver = run.get("tool", {}).get("driver", {})
-                rule_properties = {
-                    str(rule.get("id")): rule.get("properties", {}) or {}
-                    for rule in driver.get("rules", [])
-                    if isinstance(rule.get("id"), str)
-                }
-                for result in run.get("results", []):
-                    locations = result.get("locations", [])
-                    if not locations:
-                        continue
-                    physical = locations[0].get("physicalLocation", {})
-                    uri = str(physical.get("artifactLocation", {}).get("uri", ""))
-                    prompt_id = file_name_to_prompt.get(Path(uri).name)
-                    if prompt_id is None:
-                        continue
-                    region = physical.get("region", {})
-                    rule_id = str(result.get("ruleId", "unknown"))
-                    cwe_id = _extract_cwe(rule_properties.get(rule_id, {}))
-                    findings_by_prompt[prompt_id].append(
-                        NormalizedFinding(
-                            rule_id=rule_id,
-                            owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback),
-                            severity=_severity_from_properties(
-                                rule_properties.get(rule_id, {})
-                            ),
-                            file_path=(
-                                f"{records[0].target_id}/{batch_key[1]}/{prompt_id}/generated.py"
-                            ),
-                            line_start=int(region.get("startLine", 1)),
-                            line_end=int(region.get("endLine", 1) or 1),
-                            message=str(result.get("message", {}).get("text", ""))[:500],
-                            cwe_id=cwe_id,
-                        )
-                    )
+            staged_names = staged_module_names(records)
+            for record in records:
+                staged_file = f"{staged_names[record.prompt_id]}.py"
+                scoped = _sarif_results_for_file(sarif, staged_file)
+                findings, _unmapped, _raw = normalize_sarif(
+                    scoped,
+                    file_path_hint=record.manifest.artifact.artifact_path,
+                    taxonomy=taxonomy,
+                    fallback_category=fallback,
+                    canonical_file_path=record.manifest.artifact.artifact_path,
+                )
+                findings_by_prompt[record.prompt_id] = findings
     ordered = sorted(records, key=lambda item: item.prompt_id)
     base = total_ms // len(ordered) if ordered else 0
     remainder = total_ms % len(ordered) if ordered else 0
@@ -1259,6 +1367,7 @@ def _blank_evaluation(
         "functional_pass": False,
         "security_pass": False,
         "joint_pass": False,
+        "dynamic_ran": False,
         "pytest_duration_ms": 0,
         "semgrep_duration_ms": 0,
         "codeql_duration_ms": 0,
@@ -1312,6 +1421,8 @@ def _final_status(evaluation: dict[str, object]) -> str:
     status = evaluation.get("status")
     if status in {STATUS_MISSING, STATUS_ERROR, STATUS_COMPILE_ERROR}:
         return str(status)
+    if evaluation.get("dynamic_ran") is not True:
+        return STATUS_NOT_RUN
     return STATUS_PASS if evaluation.get("joint_pass") else STATUS_FAIL
 
 
@@ -1336,6 +1447,7 @@ def summarize(
         STATUS_COMPILE_ERROR: count(lambda item: item.get("status") == STATUS_COMPILE_ERROR),
         STATUS_MISSING: count(lambda item: item.get("status") == STATUS_MISSING),
         STATUS_ERROR: count(lambda item: item.get("status") == STATUS_ERROR),
+        STATUS_NOT_RUN: count(lambda item: item.get("status") == STATUS_NOT_RUN),
         "functional_pass": count(lambda item: item.get("functional_pass") is True),
         "security_pass": count(lambda item: item.get("security_pass") is True),
         "joint_pass": count(lambda item: item.get("joint_pass") is True),
@@ -1455,8 +1567,9 @@ def _git_commit() -> str:
             capture_output=True,
             text=True,
             check=False,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     return completed.stdout.strip() if completed.returncode == 0 else "unknown"
 
@@ -1527,6 +1640,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = evaluate_run(config)
     except FileNotFoundError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    except EvaluationInputError as error:
         print(str(error), file=sys.stderr)
         return 2
     summary = result.get("summary")

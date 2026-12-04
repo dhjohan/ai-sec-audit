@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -7,11 +8,17 @@ from pathlib import Path
 import pytest
 
 from pipeline.calibrate import (
+    CALIBRATION_SCHEMA_VERSION,
     ScenarioReport,
     VariantResult,
     _append_history,
+    _git_commit,
     _pytest,
+    _secure_ok,
+    _semgrep,
     _summarize,
+    _utc_now,
+    _vuln_ok,
 )
 
 
@@ -190,3 +197,92 @@ def test_pytest_returncode_one_is_reported_as_false(
 def test_pytest_returncode_zero_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pipeline.calibrate.subprocess.run", _fake_run_completed(0))
     assert _pytest(Path("test_x.py"), Path("endpoint.py")) is True
+
+
+def test_secure_ok_requires_functional_security_and_clean_sast() -> None:
+    assert _secure_ok(_variant(security_pass=True, semgrep_findings=0)) is True
+    assert _secure_ok(_variant(security_pass=True, semgrep_findings=2)) is False
+    assert _secure_ok(_variant(security_pass=False, semgrep_findings=0)) is False
+    broken = _variant(security_pass=True, semgrep_findings=0)
+    broken["functional_pass"] = False
+    assert _secure_ok(broken) is False
+
+
+def test_vuln_ok_requires_a_failing_security_test() -> None:
+    assert _vuln_ok(_variant(security_pass=False, semgrep_findings=0)) is True
+    assert _vuln_ok(_variant(security_pass=False, semgrep_findings=3)) is True
+    assert _vuln_ok(_variant(security_pass=True, semgrep_findings=0)) is False
+    assert _vuln_ok(_variant(security_pass=True, semgrep_findings=3)) is False
+    broken = _variant(security_pass=False, semgrep_findings=0)
+    broken["functional_pass"] = False
+    assert _vuln_ok(broken) is False
+
+
+def test_semgrep_ignores_missing_check_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pipeline.calibrate._semgrep_bin", lambda: "semgrep")
+    payload = json.dumps(
+        {"results": [{"check_id": "rule-a"}, {"path": "x.py"}, "not-a-result"]}
+    )
+
+    def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=["semgrep"], returncode=0, stdout=payload)
+
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
+    assert _semgrep(Path("endpoint.py")) == ["rule-a"]
+
+
+def test_semgrep_reports_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pipeline.calibrate._semgrep_bin", lambda: "semgrep")
+
+    def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=["semgrep"], returncode=0, stdout="{ not json"
+        )
+
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
+    with pytest.raises(SystemExit, match="invalid JSON"):
+        _semgrep(Path("endpoint.py"))
+
+
+def test_semgrep_reports_non_object_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pipeline.calibrate._semgrep_bin", lambda: "semgrep")
+
+    def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=["semgrep"], returncode=0, stdout="[1, 2]")
+
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
+    with pytest.raises(SystemExit, match="instead of a JSON object"):
+        _semgrep(Path("endpoint.py"))
+
+
+def test_git_commit_prefers_environment_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVALUATOR_GIT_COMMIT", "0" * 40)
+    assert _git_commit() == "0" * 40
+
+
+def test_git_commit_falls_back_to_git_when_env_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=["git"], returncode=0, stdout="deadbeef\n")
+
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
+    assert _git_commit() == "deadbeef"
+
+
+def test_git_commit_reports_unknown_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def timeout_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=30)
+
+    monkeypatch.delenv("EVALUATOR_GIT_COMMIT", raising=False)
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", timeout_run)
+    assert _git_commit() == "unknown"
+    assert CALIBRATION_SCHEMA_VERSION
+
+
+def test_utc_now_is_zero_padded_iso_zulu() -> None:
+    stamp = _utc_now()
+    assert stamp.endswith("Z")
+    assert "T" in stamp
+    assert "+" not in stamp

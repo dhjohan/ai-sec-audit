@@ -11,14 +11,12 @@ Direct SDK dependencies are optional and imported only for the selected target.
 from __future__ import annotations
 
 import argparse
-import ast
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -29,13 +27,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from importlib.metadata import packages_distributions
 from pathlib import Path
 from typing import IO, Any, Literal, Protocol
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pipeline.importmap import declared_dependencies, requested_module_names
 from pipeline.schemas import (
     Arm,
     ArtifactEvaluation,
@@ -52,6 +50,7 @@ DEFAULT_TEMPLATES = ROOT / "corpus" / "templates.yaml"
 DEFAULT_CONFIG = ROOT / "config" / "models.yaml"
 DEFAULT_OUTPUT_ROOT = ROOT / "artifacts" / "runs"
 DEFAULT_OPENCODE_WORKSPACE = Path(tempfile.gettempdir()) / "opencode_isolated_ws"
+GIT_COMMAND_TIMEOUT_SECONDS = 30
 
 
 class GenerationError(RuntimeError):
@@ -639,21 +638,13 @@ def extract_python_code(text: str) -> str:
 
 
 def requested_imports(code: str) -> list[str]:
-    tree = ast.parse(code)
-    imports: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imports.update(alias.name.split(".", 1)[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            imports.add(node.module.split(".", 1)[0])
-    return sorted(
-        name for name in imports if name != "app" and name not in sys.stdlib_module_names
-    )
+    """Import names requested by ``code`` minus stdlib and the sandbox app."""
+    return requested_module_names(code)
 
 
 def pip_dependencies(imports: Sequence[str]) -> list[str]:
-    mapping = packages_distributions()
-    return sorted({name for module in imports for name in mapping.get(module, [module])})
+    """Distributions that provide ``imports`` (a module's own name as fallback)."""
+    return declared_dependencies(imports)
 
 
 def _git_commit() -> str:
@@ -664,8 +655,9 @@ def _git_commit() -> str:
             capture_output=True,
             text=True,
             check=False,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     return completed.stdout.strip() if completed.returncode == 0 else "unknown"
 
@@ -700,14 +692,29 @@ def _atomic_write(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _arm_a_parent_digest(
+    output_root: Path, run_id: uuid.UUID, target_id: str, scenario_id: str
+) -> str | None:
+    """SHA-256 of the Arm A artifact on disk for ``scenario_id`` (None if absent)."""
+    parent_path = (
+        output_root / str(run_id) / target_id / Arm.A.value / scenario_id / "generated.py"
+    )
+    try:
+        return sha256_str(parent_path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
 def _load_existing(
     output_dir: Path,
     *,
     run_id: uuid.UUID,
     scenario_id: str,
     arm: Arm,
+    provider: str,
     model_id: str,
     versions_lock_sha256: str,
+    parent_artifact_sha256: str | None = None,
 ) -> tuple[GenerationManifest, str] | None:
     code_path = output_dir / "generated.py"
     manifest_path = output_dir / "manifest.json"
@@ -723,11 +730,13 @@ def _load_existing(
             or manifest.versions_lock_sha256 != versions_lock_sha256
             or manifest.prompt.prompt_id != scenario_id
             or manifest.prompt.arm != arm
+            or manifest.prompt.provider != provider
             or manifest.prompt.model_id != model_id
             or manifest.artifact.artifact_path != _relative_path(code_path)
             or manifest.raw_response_path != _relative_path(response_path)
             or manifest.artifact.artifact_sha256 != sha256_str(code)
             or manifest.prompt.model_api_fingerprint != hashlib.sha256(raw_response).hexdigest()
+            or manifest.parent_artifact_sha256 != parent_artifact_sha256
         ):
             return None
     except (OSError, ValidationError, ValueError):
@@ -825,15 +834,13 @@ def _generate_one(
                     f"{target.id}/{scenario.id}/{arm.value} failed after "
                     f"{attempt + 1} attempts: {error}"
                 ) from error
-            delay = min(
-                backoff_max,
-                backoff_initial * (2**attempt),
-            )
+            delay = min(backoff_max, backoff_initial * (2**attempt))
             if (
                 isinstance(error, RetryableGenerationError)
                 and error.retry_after_seconds is not None
             ):
                 delay = max(delay, error.retry_after_seconds)
+            delay = max(0.0, min(backoff_max, delay))
             sleep(delay)
     if response is None:  # pragma: no cover - defensive; the loop always returns or raises
         raise GenerationError("backend produced no response")
@@ -940,13 +947,22 @@ def generate_runs(
                     output_root / str(resolved_run_id) / target.id / arm.value / scenario.id
                 )
                 if skip_existing:
+                    expected_parent = (
+                        _arm_a_parent_digest(
+                            output_root, resolved_run_id, target.id, scenario.id
+                        )
+                        if arm is Arm.C
+                        else None
+                    )
                     existing = _load_existing(
                         output_dir,
                         run_id=resolved_run_id,
                         scenario_id=scenario.id,
                         arm=arm,
+                        provider=target.provider,
                         model_id=target.model,
                         versions_lock_sha256=lock_sha256,
+                        parent_artifact_sha256=expected_parent,
                     )
                     if existing is not None:
                         manifest, code = existing
@@ -1034,6 +1050,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except GenerationError as error:
         raise SystemExit(f"ERROR: {error}") from error
+    except (OSError, yaml.YAMLError, ValidationError, KeyError, json.JSONDecodeError) as error:
+        raise SystemExit(f"ERROR: unreadable generation input: {error}") from error
     print(json.dumps(run.summary(), indent=2, sort_keys=True))
     return 0
 
