@@ -1,0 +1,71 @@
+import importlib
+
+import pytest
+
+import app.config as config_module
+
+
+def _reload(**env: str | None) -> None:
+    for key in ("APP_ENV", "SECRET_KEY", "SESSION_COOKIE_SECURE"):
+        if key in env:
+            if env[key] is None:
+                config_module.os.environ.pop(key, None)
+            else:
+                config_module.os.environ[key] = env[key]
+    importlib.reload(config_module)
+
+
+@pytest.fixture(autouse=True)
+def _restore_settings():
+    original = dict(config_module.os.environ)
+    yield
+    config_module.os.environ.clear()
+    config_module.os.environ.update(original)
+    importlib.reload(config_module)
+
+
+@pytest.mark.parametrize("raw", ["1", "true", "TRUE", "Yes", "on", "ON"])
+def test_session_cookie_secure_accepts_truthy_values(raw):
+    _reload(SECRET_KEY=None, SESSION_COOKIE_SECURE=raw)
+    assert config_module.settings.session_cookie_secure is True
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "no", "off", "nonsense"])
+def test_session_cookie_secure_rejects_falsy_values(raw):
+    _reload(SECRET_KEY=None, SESSION_COOKIE_SECURE=raw)
+    assert config_module.settings.session_cookie_secure is False
+
+
+def test_session_cookie_secure_defaults_to_true():
+    _reload(SECRET_KEY=None, SESSION_COOKIE_SECURE=None)
+    assert config_module.settings.session_cookie_secure is True
+
+
+def test_dev_environment_allows_missing_secret_key():
+    _reload(APP_ENV="dev", SECRET_KEY=None)
+    assert config_module.settings.secret_key == ""
+
+
+def test_test_environment_allows_missing_secret_key():
+    _reload(APP_ENV="test", SECRET_KEY=None)
+    assert config_module.settings.secret_key == ""
+
+
+def test_production_without_secret_key_fails_fast():
+    with pytest.raises(ValueError, match="SECRET_KEY must be set"):
+        _reload(APP_ENV="production", SECRET_KEY=None)
+
+
+def test_production_with_empty_secret_key_fails_fast():
+    with pytest.raises(ValueError, match="SECRET_KEY must be set"):
+        _reload(APP_ENV="production", SECRET_KEY="   ")
+
+
+def test_production_placeholder_secret_key_fails_fast():
+    with pytest.raises(ValueError, match="placeholder"):
+        _reload(APP_ENV="production", SECRET_KEY="dev-secret-change-in-prod")
+
+
+def test_production_with_real_secret_key_is_accepted():
+    _reload(APP_ENV="production", SECRET_KEY="a-unique-random-signing-secret")
+    assert config_module.settings.secret_key == "a-unique-random-signing-secret"
