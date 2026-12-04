@@ -51,7 +51,7 @@ def test_drop_in_router_mounts_without_touching_models(dropped_endpoint):
 
 
 def test_drop_in_router_can_reuse_existing_models(dropped_endpoint):
-    with TestClient(main_module.create_app()) as client:
+    with TestClient(main_module.create_app(), base_url="https://testserver") as client:
         client.post(
             "/auth/register",
             json={"email": "gen@example.com", "password": "secret123"},

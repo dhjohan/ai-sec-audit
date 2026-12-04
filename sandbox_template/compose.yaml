@@ -7,8 +7,10 @@ services:
       - "8000:8000"
     environment:
       - DATABASE_URL=sqlite:///./sandbox.db
-      - SECRET_KEY=dev-secret-change-in-prod
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY}
+      - APP_ENV=${APP_ENV:-production}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-true}
     volumes:
       - ./app:/app/app:ro
       - ./tests:/app/tests:ro
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
