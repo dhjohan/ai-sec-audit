@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import subprocess
@@ -16,6 +17,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from pipeline.generate import (
+    _NO_REDIRECT_OPENER,
     OUTPUT_CONTRACT,
     BackendResponse,
     DirectAPIBackend,
@@ -605,7 +607,25 @@ def test_nvidia_truncated_content_is_retryable(monkeypatch: pytest.MonkeyPatch) 
 def test_no_redirect_handler_refuses_redirects() -> None:
     handler = _NoRedirectHandler()
     request = urllib.request.Request("https://example.com/api")
-    handler.redirect_request(request, object(), 302, "Found", object(), "https://evil.example")
+    fp = io.BytesIO(b"")
+    headers = http.client.HTTPMessage()
+    headers["Location"] = "https://evil.example/"
+    redirect_request: Callable[..., object] = handler.redirect_request
+    assert (
+        redirect_request(
+            request, fp, 302, "Found", headers, "https://evil.example/"
+        )
+        is None
+    )
+    assert handler.http_error_302(request, fp, 302, "Found", headers) is None
+    default = urllib.request.HTTPRedirectHandler()
+    with pytest.raises(AttributeError):
+        default.http_error_302(request, fp, 302, "Found", headers)
+
+
+def test_no_redirect_opener_is_wired_for_provider_calls() -> None:
+    handlers: list[object] = getattr(_NO_REDIRECT_OPENER, "handlers", [])
+    assert any(isinstance(handler, _NoRedirectHandler) for handler in handlers)
 
 
 def test_nvidia_rejects_non_https_base_url(monkeypatch: pytest.MonkeyPatch) -> None:

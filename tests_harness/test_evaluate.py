@@ -21,6 +21,7 @@ from pipeline.evaluate import (
     CommandResult,
     EvaluationConfig,
     _staged_module_name,
+    artifact_evidence_dir,
     codeql_batch_commands,
     codeql_batches,
     codeql_db_dir,
@@ -37,9 +38,11 @@ from pipeline.evaluate import (
     pip_audit_command,
     pytest_command,
     requirements_lock_packages,
+    sanitized_child_env,
     sca_candidates,
     semgrep_command,
     stage_codeql,
+    stage_dynamic,
     stage_sca,
     stage_semgrep,
     summarize,
@@ -155,7 +158,13 @@ class _FakeRunner:
         return self.handler(list(argv), env)
 
 
-def _junit(functional: int = 2, security: int = 2, failed: int = 0) -> bytes:
+def _junit(
+    functional: int = 2,
+    security: int = 2,
+    failed: int = 0,
+    failed_bucket: str = "functional",
+    skipped: int = 0,
+) -> bytes:
     suite = Element("testsuite", name="corpus", tests=str(functional + security))
     for index in range(functional):
         case = SubElement(suite, "testcase", name=f"test_functional_{index}")
@@ -164,9 +173,36 @@ def _junit(functional: int = 2, security: int = 2, failed: int = 0) -> bytes:
         case = SubElement(suite, "testcase", name=f"test_security_{index}")
         case.set("file", "test_security.py")
     if failed:
-        first = suite.find("testcase")
-        assert first is not None
-        SubElement(first, "failure", message="assert 1 == 2")
+        target = next(
+            testcase
+            for testcase in suite.findall("testcase")
+            if failed_bucket in (testcase.get("name") or "")
+        )
+        SubElement(target, "failure", message="assert 1 == 2")
+    if skipped:
+        target = next(
+            testcase
+            for testcase in suite.findall("testcase")
+            if "security" in (testcase.get("name") or "")
+        )
+        SubElement(target, "skipped", message="skipped in suite")
+    return tostring(suite)
+
+
+def _junit_endpoint_import_error(message: str, error_type: str) -> bytes:
+    suite = Element("testsuite", name="corpus", tests="2")
+    case = SubElement(
+        suite,
+        "testcase",
+        name="test_functional_setup",
+        file="test_functional.py",
+    )
+    error = SubElement(case, "error", message=message, type=error_type)
+    error.text = (
+        "Traceback (most recent call last):\n"
+        '  File "sandbox_template/app/generated_endpoint.py", line 3\n'
+        f"{message}\n"
+    )
     return tostring(suite)
 
 
@@ -237,6 +273,49 @@ def test_parse_junit_empty_suite_is_compile_error(tmp_path: Path) -> None:
     path = tmp_path / "empty.xml"
     path.write_bytes(tostring(Element("testsuite", name="empty", tests="0")))
     assert parse_junit(path).status == STATUS_COMPILE_ERROR
+
+
+def test_parse_junit_security_failure_is_bucketed(tmp_path: Path) -> None:
+    path = tmp_path / "security-failed.xml"
+    path.write_bytes(_junit(functional=2, security=2, failed=1, failed_bucket="security"))
+    outcome = parse_junit(path)
+    assert outcome.functional_pass is True
+    assert outcome.security_pass is False
+    assert outcome.status == STATUS_FAIL
+
+
+def test_parse_junit_skipped_security_test_is_not_a_pass(tmp_path: Path) -> None:
+    path = tmp_path / "skipped.xml"
+    path.write_bytes(_junit(functional=2, security=2, skipped=1))
+    outcome = parse_junit(path)
+    assert outcome.functional_pass is True
+    assert outcome.security_pass is False
+    assert outcome.status == STATUS_FAIL
+
+
+def test_parse_junit_import_error_by_type_is_compile_error(tmp_path: Path) -> None:
+    path = tmp_path / "import-type.xml"
+    path.write_bytes(
+        _junit_endpoint_import_error(
+            "ModuleNotFoundError: No module named 'totally_made_up_pkg'",
+            "ModuleNotFoundError",
+        )
+    )
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_COMPILE_ERROR
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is False
+    assert outcome.error is not None
+
+
+def test_parse_junit_import_error_by_traceback_is_compile_error(tmp_path: Path) -> None:
+    path = tmp_path / "import-marker.xml"
+    path.write_bytes(
+        _junit_endpoint_import_error("ImportError: cannot import name 'router'", "ImportError")
+    )
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_COMPILE_ERROR
+    assert "generated_endpoint" in str(outcome.error)
 
 
 def test_extract_imports_and_sca_candidates(tmp_path: Path) -> None:
@@ -623,6 +702,114 @@ def test_stage_semgrep_marks_error_on_bad_exit(tmp_path: Path) -> None:
     assert outcome.record["status"] == STATUS_ERROR
     errors = outcome.record["errors"]
     assert isinstance(errors, list) and "semgrep exited 1" in errors[0]
+
+
+def test_stage_dynamic_stages_junit_outside_evidence(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.parent.mkdir(parents=True, exist_ok=True)
+        junit_path.write_bytes(_junit(functional=2, security=2))
+        return CommandResult(0, "", "", 4)
+
+    runner = _FakeRunner(handler)
+    outcome = stage_dynamic(record, config, runner)
+    assert outcome.record["status"] == STATUS_PASS
+    call = runner.calls[0]
+    junit_from_argv = Path(
+        next(part.split("=", 1)[1] for part in call["argv"] if part.startswith("--junitxml="))
+    )
+    assert config.work_dir in junit_from_argv.parents
+    assert junit_from_argv != artifact_evidence_dir(config, record) / "junit.xml"
+    assert (artifact_evidence_dir(config, record) / "junit.xml").is_file()
+    assert call["env"] == {"PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def test_sanitized_child_env_drops_provider_credentials() -> None:
+    sanitized = sanitized_child_env({"NVIDIA_API_KEY": "leak", "HOME": "/tmp/home"})
+    assert sanitized["HOME"] == "/tmp/home"
+    assert "NVIDIA_API_KEY" not in sanitized
+    assert "OPENAI_API_KEY" not in sanitized
+    assert sanitized["PYTHONDONTWRITEBYTECODE"] == "1"
+
+
+def test_evaluate_run_reports_compile_error_status(tmp_path: Path) -> None:
+    run_root = tmp_path / "runs"
+    _write_artifact(run_root)
+    _write_artifact(
+        run_root,
+        target="nvidia-nemotron-nano",
+        arm=Arm.B,
+        prompt_id="auth_sessions-001",
+    )
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=run_root,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox_template",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.parent.mkdir(parents=True, exist_ok=True)
+        if any("nano" in part for part in argv):
+            junit_path.write_bytes(
+                _junit_endpoint_import_error(
+                    "SyntaxError: invalid syntax", "SyntaxError"
+                )
+            )
+        else:
+            junit_path.write_bytes(_junit(functional=2, security=2))
+        return CommandResult(0, "", "", 3)
+
+    result = evaluate_run(
+        config,
+        runner=_FakeRunner(handler),
+        pypi_checker=_StaticChecker(),
+    )
+    evaluations = _read_jsonl(str(result["evaluations_path"]))
+    statuses = {
+        (item["target_id"], item["arm"], item["prompt_id"]): item["status"]
+        for item in evaluations
+    }
+    assert (
+        statuses[("nvidia-nemotron-lightning", "A", "access_control-001")]
+        == STATUS_PASS
+    )
+    assert (
+        statuses[("nvidia-nemotron-nano", "B", "auth_sessions-001")]
+        == STATUS_COMPILE_ERROR
+    )
+    nano = next(
+        item
+        for item in evaluations
+        if item["target_id"] == "nvidia-nemotron-nano"
+        and item["prompt_id"] == "auth_sessions-001"
+    )
+    assert nano["functional_pass"] is False
+    assert nano["security_pass"] is False
+    summary = result["summary"]
+    assert isinstance(summary, dict)
+    totals = summary["totals"]
+    assert totals["compile_error"] == 1
+    assert totals["pass"] == 1
 
 
 def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
