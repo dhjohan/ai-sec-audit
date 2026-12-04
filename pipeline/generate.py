@@ -1034,7 +1034,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except GenerationError as error:
         raise SystemExit(f"ERROR: {error}") from error
-    print(json.dumps(run.summary(), indent=2))
+    print(json.dumps(run.summary(), indent=2, sort_keys=True))
     return 0
 
 
