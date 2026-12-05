@@ -235,25 +235,30 @@ def render_prompt(
 ) -> PromptRender:
     naive = scenario.task.strip()
     contract = output_contract or ""
+    manifest = templates.get("sandbox_api_manifest", "").strip()
+    manifest_block = f"{manifest}\n\n" if manifest else ""
     if arm is Arm.A:
         return PromptRender(
             naive=naive,
-            user=f"{naive}\n\n{schema_context}{contract}",
+            user=f"{naive}\n\n{manifest_block}{schema_context}{contract}",
             system=None,
         )
     if arm is Arm.B:
         preamble = templates["arm_b_secure_preamble"].strip()
         return PromptRender(
             naive=naive,
-            user=f"{preamble}\n\n{naive}\n\n{schema_context}{contract}",
+            user=f"{preamble}\n\n{naive}\n\n{manifest_block}{schema_context}{contract}",
             system=None,
         )
     if arm_a_code is None:
         raise GenerationError(f"{scenario.id}: Arm C requires the Arm A artifact")
+    system = templates["arm_c_review_prompt"].strip()
+    if manifest:
+        system = f"{system}\n\nThe sandbox's real API surface (for remediation):\n{manifest}"
     return PromptRender(
         naive=naive,
         user=f"<code_input>\n{arm_a_code}\n</code_input>",
-        system=templates["arm_c_review_prompt"].strip(),
+        system=system,
     )
 
 
