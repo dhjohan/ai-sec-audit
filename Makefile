@@ -186,7 +186,7 @@ eval: build-eval-image
 		--name $(EVAL_CONTAINER_EVAL) \
 		-e EVALUATOR_GIT_COMMIT=$(EVALUATOR_GIT_COMMIT) \
 		--read-only \
-		--tmpfs /tmp:rw,size=512m \
+		--tmpfs /tmp:rw,size=2048m \
 		--cap-drop=ALL \
 		--memory=8g \
 		--cpus=2 \
