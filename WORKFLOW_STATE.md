@@ -13,7 +13,11 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Not started | `make eval` on run `036340a9-1d07-43a8-bd28-c2d5650b90e7` needs a Docker host with the raw artifacts |
+| Phase 3 evaluation run | Complete | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7` via `phase3-full` CI (evaluator commit `938781c`); 369 rows: 12 pass / 57 fail / 295 compile_error / 5 missing; aggregate in `results/evaluation_summary.json` |
+
+## 2026-12-05
+
+Phase 3 full evaluation executed (workflow `Phase 3 Full Evaluation`, run 47465434591, evaluator commit `938781c`): 369 evaluation rows, `pass` 12 / `fail` 57 / `compile_error` 295 / `missing` 5, semgrep findings 17 (raw 17), CodeQL findings in `codeql_findings_total`, OWASP spread A01 44 / A05 19 / A09 16 / A04 10 / A06 10 / A10 3, `manual_triage` CWE-116, CWE-276. The first dispatch failed on a 512m tmpfs during the CodeQL stage; PR #36 raised `make eval` to a 2048m tmpfs and made `stage_codeql` record preparation errors per batch instead of aborting the run. Evidence tree is gitignored; only the aggregate is committed.
 
 ## 2026-12-04
 
