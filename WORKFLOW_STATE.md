@@ -13,7 +13,7 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7` via `phase3-full` CI (evaluator commit `938781c`); 369 rows: 12 pass / 57 fail / 295 compile_error / 5 missing; aggregate in `results/evaluation_summary.json` |
+| Phase 3 evaluation run | Complete | Run `8b1eb3c9-2b31-5c6a-ace7-fc2209e0f747` (API-manifest prompts, evaluator commit `6852915`): 369 rows, 69 pass / 205 fail / 91 compile_error / 4 missing; aggregate in `results/evaluation_summary.json`, before/after vs `036340a9-…` in `results/run_comparison.md` |
 
 ## 2026-12-05
 
@@ -37,9 +37,12 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Next: run the full Phase 3 evaluation over run `036340a9-1d07-43a8-bd28-c2d5650b90e7`
-  via `make eval` (Docker host with `artifacts/` present), then aggregate per model/arm.
-- Generation caveats: five structured Nano failures, seven compile-invalid artifacts, and one wrong-output-type artifact.
+- Next: expand supply-chain scenarios (currently only `supply_chain-001`) and add one or two free-tier model targets, then re-run generation plus `phase3-full`; compare with the same `analysis/compare_runs.py` tooling.
+- Generation caveats for the current run: four structured failures (two Lightning arm C, two Nano arm B) recorded as missing rows.
+
+## 2026-12-05
+
+Compile-error taxonomy of the first full run (295 rows) drove the prompt fix in PR #39: the corpus now documents the real sandbox API (modules, symbols, fixtures, seeded rows, forbidden hallucinated paths) in every arm. Pilot run `5c440a35-…` dropped compile_error from 79.9% to 22.2% and joint pass from 3.3% to 28.9%, so the full corpus was regenerated into run `8b1eb3c9-…` and evaluated via `phase3-full` (369 rows). Final before/after: pass 12 -> 69, fail 57 -> 205, compile_error 295 -> 91, joint pass 12 -> 69 (3.2% -> 18.7%), functional pass 26 -> 108, security pass 17 -> 98; per-target joint pass lightning 0.0% -> 14.6%, nano 1.6% -> 6.5%, ultra 8.1% -> 35.0%. `results/run_comparison.md` records the full table; evidence tree stays local. PRs #38-#42 delivered the taxonomy, prompt manifest, eval copy-out fix, reporting layer, and comparison tool.
 
 ## Invariants
 

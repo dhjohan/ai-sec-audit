@@ -106,6 +106,10 @@ results/evaluation_summary.json   # version-stamped, schema_version 1.0.0
 
 `results/evaluation/` (the evidence tree) is gitignored and produced per run;
 `results/evaluation_summary.json` is the committed aggregate.
+`analysis/report.py` renders a markdown report from a summary (plus the local
+`evaluations.jsonl` when present) and `analysis/compare_runs.py` renders a
+deterministic before/after comparison of two summaries
+(`results/run_comparison.md` for the recorded runs).
 
 Evaluation reads raw artifacts and corpus tests as read-only inputs and never modifies them; all scanner output is derived data written under `results/`. Per-artifact statuses are `pass`, `fail`, `compile_error` (the generated endpoint could not be imported), `missing`, `error` (a stage failure captured for that artifact), and `not_run` (the dynamic stage was excluded from the run via `--stages`). Record ids are content-derived, so reruns are byte-identical apart from the documented volatile timestamp/duration fields.
 

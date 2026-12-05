@@ -50,7 +50,7 @@
 
 - **Source Roots:** `pipeline/` (including `pipeline/evaluate.py`, the Phase 3 evaluator), `analysis/`, `sandbox_template/app/`
 - **Corpus / Generation:** `corpus/prompts.yaml`, `corpus/templates.yaml`, `corpus/calibration/`, `corpus/tests/`, `config/models.yaml`
-- **Test Commands:** `python -m pytest tests_harness -q`; `cd sandbox_template && python -m pytest -q`; `python -m pipeline.calibrate`; `python -m pipeline.generate --target <id> --pilot`; `python -m pytest tests_harness/test_evaluate.py -q`; `python -m pipeline.evaluate --help`
+- **Test Commands:** `python -m pytest tests_harness -q`; `cd sandbox_template && python -m pytest -q`; `python -m pipeline.calibrate`; `python -m pipeline.generate --target <id> --pilot`; `python -m pytest tests_harness/test_evaluate.py -q`; `python -m pipeline.evaluate --help`; `python -m analysis.report --help`; `python -m analysis.compare_runs --help`; `python analysis/compile_error_taxonomy.py`
 - **Lint / Typecheck Command:** `ruff check pipeline analysis tests_harness sandbox_template/app && mypy pipeline analysis tests_harness sandbox_template/app`
 - **Protected / Do-Not-Hand-Edit Paths:** `artifacts/` (raw `artifacts/runs/` payloads are gitignored), `results/`, `versions.lock.json`, `sandbox_template/requirements.lock`
 - **Corpus Invariants:** every scenario validates against `CorpusScenario`; `task` and `title` stay hint-free; `owasp_surface` covers A01:2025-A10:2025; each scenario has functional and security tests. Enforced by `tests_harness/test_artifacts.py`.
