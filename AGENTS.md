@@ -72,10 +72,12 @@
 - `make codeql-offline` proves the pinned spec resolves as `evaluser` with no network
   and a read-only root.
 - The full-evaluation exception: `make eval` intentionally keeps the default bridge
-  network and a `--tmpfs /tmp:rw,size=512m` because the SCA stage (pip-audit plus the
-  PyPI slopsquatting check) needs outbound access. Every other eval entrypoint
+  network and a `--tmpfs /tmp:rw,size=2048m` because the SCA stage (pip-audit plus the
+  PyPI slopsquatting check) needs outbound access and the nine CodeQL databases need
+  scratch space on /tmp. Every other eval entrypoint
   (`make eval-smoke`, `make test`, `make lint`, `make typecheck`, `make codeql-offline`)
-  stays `--read-only --network=none`. Do not "fix" `make eval` to `--network=none`.
+  stays `--read-only --network=none` with a 512m or smaller tmpfs. Do not "fix"
+  `make eval` to `--network=none` or shrink its tmpfs back to 512m.
 
 ## Git Workflow & Hygiene
 
