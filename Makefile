@@ -212,6 +212,8 @@ eval: build-eval-image
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800 \
 		--pip-audit-timeout-seconds 300; \
+		rm -f /host-results/evaluation_summary.json; \
+		rm -rf /host-results/evaluation; \
 		mkdir -p /host-results/evaluation; \
 		cp /tmp/eval-results/evaluation_summary.json /host-results/; \
 		cp -R /tmp/eval-results/evaluation /host-results/; \
@@ -254,6 +256,8 @@ eval-smoke: build-eval-image
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800; \
+		rm -f /host-results/evaluation_summary_smoke.json; \
+		rm -rf /host-results/evaluation; \
 		mkdir -p /host-results/evaluation; \
 		cp /tmp/eval-results/evaluation_summary_smoke.json /host-results/; \
 		cp -R /tmp/eval-results/evaluation /host-results/; \
