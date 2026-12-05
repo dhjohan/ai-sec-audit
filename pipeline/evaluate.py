@@ -1143,16 +1143,16 @@ def stage_codeql(
     fallback: str,
 ) -> dict[str, EvaluationOutcome]:
     evidence = batch_evidence_dir(config, batch_key[0], batch_key[1])
-    evidence.mkdir(parents=True, exist_ok=True)
     sarif_path = evidence / "codeql_batch.sarif"
-    stage_codeql_source(batch_key, records, config)
-    create, analyze = codeql_batch_commands(batch_key, config, sarif_path)
     outcomes: dict[str, EvaluationOutcome] = {}
     total_ms = 0
     batch_error: str | None = None
-    codeql_compilation_cache(config).mkdir(parents=True, exist_ok=True)
-    for argv in (create, analyze):
-        try:
+    try:
+        evidence.mkdir(parents=True, exist_ok=True)
+        stage_codeql_source(batch_key, records, config)
+        codeql_compilation_cache(config).mkdir(parents=True, exist_ok=True)
+        create, analyze = codeql_batch_commands(batch_key, config, sarif_path)
+        for argv in (create, analyze):
             completed = runner(
                 argv,
                 cwd=repo_cwd(config),
@@ -1162,9 +1162,8 @@ def stage_codeql(
             if completed.returncode != 0:
                 batch_error = f"codeql exited {completed.returncode}: {completed.stderr[-1000:]}"
                 break
-        except (OSError, subprocess.TimeoutExpired) as error:
-            batch_error = f"codeql stage failed: {error}"
-            break
+    except (OSError, subprocess.TimeoutExpired) as error:
+        batch_error = f"codeql stage failed: {error}"
     findings_by_prompt: dict[str, list[NormalizedFinding]] = {
         record.prompt_id: [] for record in records
     }

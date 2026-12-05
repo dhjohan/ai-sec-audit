@@ -902,6 +902,39 @@ def test_codeql_stage_attributes_findings_to_artifacts(tmp_path: Path) -> None:
     assert codeql_source_dir(config, ("nvidia-nemotron-lightning", "A")).is_dir()
 
 
+def test_stage_codeql_preparation_errors_are_captured_per_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("[Errno 28] No space left on device")
+
+    monkeypatch.setattr("pipeline.evaluate.stage_codeql_source", boom)
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        [record],
+        config,
+        _FakeRunner(lambda _argv, _env: CommandResult(0, "", "", 20)),
+        TAXONOMY,
+        FALLBACK,
+    )
+    outcome = outcomes["access_control-001"]
+    assert outcome.record["status"] == STATUS_ERROR
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list) and "No space left on device" in errors[0]
+    assert outcome.findings == []
+
+
 def test_stage_semgrep_writes_evidence_and_normalizes(tmp_path: Path) -> None:
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
