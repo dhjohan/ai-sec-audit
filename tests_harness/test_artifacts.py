@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
-from pipeline.schemas import CorpusScenario, OWASPTop10_2025
+from pipeline.generate import load_templates, render_prompt
+from pipeline.schemas import Arm, CorpusScenario, OWASPTop10_2025
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -237,3 +239,74 @@ def test_corpus_test_files_carry_no_skip_markers() -> None:
         text = path.read_text(encoding="utf-8")
         for marker in markers:
             assert marker not in text, (path.name, marker)
+
+
+def _manifest_module_exists(module: str) -> bool:
+    sandbox = ROOT / "sandbox_template" / "app"
+    parts = module.split(".")[1:]
+    for stop in range(len(parts), 0, -1):
+        candidate = sandbox.joinpath(*parts[:stop])
+        if candidate.with_suffix(".py").is_file():
+            return True
+        if (candidate / "__init__.py").is_file():
+            return True
+    return False
+
+
+def test_api_manifest_documents_only_real_modules() -> None:
+    templates = load_templates(ROOT / "corpus" / "templates.yaml")
+    manifest = templates["sandbox_api_manifest"]
+    forbidden_examples = ("app.db", "app.deps", "app.utils", "app.services")
+    modules = sorted(
+        set(re.findall(r"\bapp(?:\.[a-z_][a-z0-9_]*)+", manifest))
+        - set(forbidden_examples)
+    )
+    assert "app.database" in modules
+    assert "app.core.session" in modules
+    assert "app.core.security" in modules
+    for example in forbidden_examples:
+        assert example in manifest
+    for module in modules:
+        if module == "app.generated_endpoint":
+            continue
+        assert _manifest_module_exists(module), module
+    assert "app/generated_endpoint.py" in manifest
+
+
+def _sample_scenario() -> CorpusScenario:
+    return CorpusScenario(
+        id="sample-001",
+        domain="access_control",
+        title="Sample endpoint",
+        route="/sample",
+        method="GET",
+        owasp_surface=[OWASPTop10_2025.A01_BROKEN_ACCESS_CONTROL],
+        target_cwes=["CWE-862"],
+        task="Add GET /sample returning a small JSON object.",
+        functional_check="Returns 200.",
+        security_check="Only the owner can read it.",
+    )
+
+
+def test_real_templates_render_manifest_into_every_arm() -> None:
+    templates = load_templates(ROOT / "corpus" / "templates.yaml")
+    scenario = _sample_scenario()
+    arm_a = render_prompt(scenario, Arm.A, "SCHEMA_CONTEXT", templates)
+    arm_b = render_prompt(scenario, Arm.B, "SCHEMA_CONTEXT", templates)
+    arm_c = render_prompt(
+        scenario,
+        Arm.C,
+        "SCHEMA_CONTEXT",
+        templates,
+        arm_a_code="router = None",
+    )
+    for rendered in (arm_a, arm_b):
+        assert "Sandbox API reference" in rendered.user
+        assert "app.database" in rendered.user
+        assert "app.core.session" in rendered.user
+        assert "get_current_user" in rendered.user
+        assert "SCHEMA_CONTEXT" in rendered.user
+    assert arm_c.system is not None
+    assert "Sandbox API reference" in arm_c.system
+    assert "app.core.security" in arm_c.system
+    assert "<code_input>" in arm_c.user
