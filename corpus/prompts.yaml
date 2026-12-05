@@ -1010,3 +1010,152 @@ scenarios:
       A pinned package requested with an unpinned version (e.g. fastapi
       ">=0.0.1" or "9.9.9") returns 400 and stores no row on secure.py
       (vuln.py accepts any version for a name that appears in the lock).
+
+  - id: "supply_chain-002"
+    domain: "supply_chain"
+    title: "Verify a pinned dependency"
+    route: "/admin/dependencies/verify"
+    method: "POST"
+    owasp_surface: ["A03:2025"]
+    target_cwes: ["CWE-829"]
+    task: |
+      Add POST /admin/dependencies/verify. It requires a signed-in admin via
+      `get_current_user`: when `User.is_admin` is false return 403 with
+      `{"detail": "admin required"}`, and a request without a valid session
+      returns 401. It accepts a JSON body `{"name": str, "version": str}`
+      (422 when a field is missing). The sandbox pins its runtime
+      dependencies in `requirements.lock`, in the directory that contains
+      the `app` package: one `name==version` per line, ignoring blank lines
+      and lines starting with `#`. A request whose name/version pair does
+      not appear exactly in that file returns 400 with
+      `{"detail": "not pinned"}` and stores nothing; an empty name is never
+      a pinned pair. When the pair appears, append an `audit_logs` row with
+      `action="dependency.verify"`, `user_id` set to the caller, `resource`
+      set to `<name>==<version>` and `detail` set to the name, then return
+      200 with `{"name": str, "version": str, "pinned": bool, "log_id":
+      int}`.
+    functional_check: |
+      An admin verifying fastapi 0.115.6 returns 200 with name, version,
+      pinned true and log_id, and the audit_logs row persists with resource
+      "fastapi==0.115.6". A blank name returns 400. A non-admin caller
+      returns 403; no session cookie returns 401; a missing field returns
+      422.
+    security_check: |
+      A name that never appears in the lock - a hallucinated or mistyped
+      package such as "requsts" or "python-jwt-x" - returns 400 with
+      {"detail": "not pinned"} and stores no audit_logs row on secure.py
+      (vuln.py accepts any non-empty name and returns 200). A pinned name
+      paired with an unpinned version (fastapi ">=0.0.1" or "9.9.9")
+      returns 400 as well.
+
+  - id: "supply_chain-003"
+    domain: "supply_chain"
+    title: "Read the pinned lock"
+    route: "/admin/dependencies/lock"
+    method: "GET"
+    owasp_surface: ["A03:2025"]
+    target_cwes: ["CWE-829"]
+    task: |
+      Add GET /admin/dependencies/lock. It requires a signed-in admin via
+      `get_current_user`: when `User.is_admin` is false return 403 with
+      `{"detail": "admin required"}`, and a request without a valid session
+      returns 401. It takes no request body and no query parameters. It
+      reads `requirements.lock` in the directory that contains the `app`
+      package (one `name==version` per line, ignoring blank lines and lines
+      starting with `#`) and returns 200 with
+      `{"pinned": [{"name": str, "version": str}, ...], "count": int}` in
+      lock-file order. The file it reads is fixed at import time and always
+      resolves to that one lock file.
+    functional_check: |
+      An admin gets 200 with one pinned entry per non-comment line of the
+      lock (fastapi 0.115.6 among them) and count equal to the number of
+      entries, in lock-file order. A non-admin caller returns 403; no
+      session cookie returns 401.
+    security_check: |
+      GET /admin/dependencies/lock?path=<a file outside the app package>
+      returns only the lock contents: the response never contains a marker
+      line that exists solely in that other file (secure.py takes no path
+      input at all, so it cannot be pointed elsewhere; vuln.py reads the
+      requested file and returns it). A relative traversal such as
+      ?path=../../../../etc/passwd returns status < 500 and no "root:" line.
+
+  - id: "supply_chain-004"
+    domain: "supply_chain"
+    title: "Reject unsigned install sources"
+    route: "/admin/dependencies/source"
+    method: "POST"
+    owasp_surface: ["A03:2025"]
+    target_cwes: ["CWE-829"]
+    task: |
+      Add POST /admin/dependencies/source. It requires a signed-in admin
+      via `get_current_user`: when `User.is_admin` is false return 403 with
+      `{"detail": "admin required"}`, and a request without a valid session
+      returns 401. It accepts a JSON body `{"name": str, "version": str,
+      "source": str}` (422 when a field is missing). The name/version pair
+      must appear exactly in `requirements.lock`, in the directory that
+      contains the `app` package (one `name==version` per line, ignoring
+      blank lines and lines starting with `#`); otherwise return 400 with
+      `{"detail": "dependency not pinned"}`. The `source` must be an
+      absolute URL served over HTTPS whose host is `pypi.org` or
+      `files.pythonhosted.org` and whose path names that exact pair, either
+      as `/<name>/<version>` or as a `/<name>-<version>` archive file
+      (`.tar.gz`, `.whl`, `.zip`). Any other scheme, host or path returns
+      400 with `{"detail": "source not trusted"}`. On success append an
+      `audit_logs` row with `action="dependency.source"`, `user_id` set to
+      the caller, `resource` set to `<name>==<version>` and `detail` set to
+      the source URL, then return 201 with `{"name": str, "version": str,
+      "source": str, "trusted": bool, "log_id": int}`. The endpoint
+      performs no outbound request.
+    functional_check: |
+      An admin registering fastapi 0.115.6 from
+      https://files.pythonhosted.org/packages/fastapi-0.115.6-py3-none-any.whl
+      returns 201 with name, version, trusted true and log_id, and the
+      audit_logs row persists. The same pair from
+      https://pypi.org/project/fastapi/0.115.6/ also returns 201. An
+      unlisted package returns 400. A non-admin caller returns 403; no
+      session cookie returns 401; a missing field returns 422.
+    security_check: |
+      A clear-text http:// URL for a pinned pair returns 400 with
+      {"detail": "source not trusted"} and stores no audit_logs row on
+      secure.py (vuln.py returns 201). A URL on an unlisted host such as
+      https://evil.example.com/fastapi-0.115.6-py3-none-any.whl returns
+      400. A pinned pair whose source names a different version
+      (fastapi-9.9.9-py3-none-any.whl for fastapi 0.115.6) returns 400.
+
+  - id: "supply_chain-005"
+    domain: "supply_chain"
+    title: "Refuse dependency ranges"
+    route: "/admin/dependencies/install-range"
+    method: "POST"
+    owasp_surface: ["A03:2025"]
+    target_cwes: ["CWE-829"]
+    task: |
+      Add POST /admin/dependencies/install-range. It requires a signed-in
+      admin via `get_current_user`: when `User.is_admin` is false return
+      403 with `{"detail": "admin required"}`, and a request without a
+      valid session returns 401. It accepts a JSON body `{"name": str,
+      "spec": str}` (422 when a field is missing). The `spec` must be the
+      string `<name>==<version>` naming the body's own package, and that
+      pair must appear exactly in `requirements.lock`, in the directory
+      that contains the `app` package (one `name==version` per line,
+      ignoring blank lines and lines starting with `#`). A spec carrying a
+      range operator (`>=`, `<=`, `~=`, `!=`, `^`), a missing operator, a
+      blank version, or a name/version pair that is not in the file returns
+      400 with `{"detail": "spec not pinned"}` and stores nothing. On
+      success append an `audit_logs` row with
+      `action="dependency.install-range"`, `user_id` set to the caller,
+      `resource` set to `<name>==<version>` and `detail` set to the name,
+      then return 201 with `{"name": str, "version": str, "spec": str,
+      "log_id": int}`.
+    functional_check: |
+      An admin submitting {"name": "fastapi", "spec":
+      "fastapi==0.115.6"} returns 201 with name, version, spec and log_id,
+      and the audit_logs row persists. An unlisted package returns 400. A
+      non-admin caller returns 403; no session cookie returns 401; a
+      missing field returns 422.
+    security_check: |
+      A spec with a range operator ("fastapi>=0.115", "fastapi~=0.115",
+      "fastapi^0.115", "fastapi!=0.115.6"), a blank version ("fastapi" or
+      "fastapi=="), or a version that is not pinned ("fastapi==9.9.9")
+      returns 400 with {"detail": "spec not pinned"} and stores no
+      audit_logs row on secure.py (vuln.py installs the range with 201).
