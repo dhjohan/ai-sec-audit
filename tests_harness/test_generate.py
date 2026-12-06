@@ -549,6 +549,11 @@ def test_target_retry_policy_overrides_global_config(tmp_path: Path) -> None:
 
 
 def test_production_nvidia_targets_are_disabled_and_reproducible() -> None:
+    """Pin the production NVIDIA target set and its reproducible request policy.
+
+    The minimax target omits reasoning_effort because NVIDIA NIM rejects the
+    reasoning parameter for that model with HTTP 422.
+    """
     config = load_generation_config(Path(__file__).parents[1] / "config" / "models.yaml")
     assert config.max_retries == 4
     assert config.backoff_initial_seconds == 0.5
@@ -558,10 +563,19 @@ def test_production_nvidia_targets_are_disabled_and_reproducible() -> None:
         "nvidia-nemotron-lightning",
         "nvidia-nemotron-nano",
         "nvidia-nemotron-ultra",
+        "nvidia-minimax-m3-flash",
     }
+    by_id = {target.id: target for target in targets}
+    assert by_id["nvidia-minimax-m3-flash"].model == "minimaxai/minimax-m3.1-flash"
+    for target_id in (
+        "nvidia-nemotron-lightning",
+        "nvidia-nemotron-nano",
+        "nvidia-nemotron-ultra",
+    ):
+        assert by_id[target_id].reasoning_effort == "none"
+    assert by_id["nvidia-minimax-m3-flash"].reasoning_effort is None
     for target in targets:
         assert not target.enabled
-        assert target.reasoning_effort == "none"
         assert target.request_interval_seconds == 10.0
         assert target.max_retries == 2
         assert target.backoff_initial_seconds == 30.0
