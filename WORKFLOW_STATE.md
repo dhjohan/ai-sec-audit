@@ -13,7 +13,7 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `8b1eb3c9-2b31-5c6a-ace7-fc2209e0f747` (API-manifest prompts, evaluator commit `6852915`): 369 rows, 69 pass / 205 fail / 91 compile_error / 4 missing; aggregate in `results/evaluation_summary.json`, before/after vs `036340a9-…` in `results/run_comparison.md` |
+| Phase 3 evaluation run | Complete | Run `2fea7c4b-2a05-5ca9-b3d0-bf14bc0aea58` (expanded 45-scenario corpus, evaluator commit `37b7300`): 405 rows, 79 pass / 217 fail / 109 compile_error / 0 missing; aggregate in `results/evaluation_summary.json`, before/after vs `8b1eb3c9-…` in `results/run_comparison.md` |
 
 ## 2026-12-05
 
@@ -37,8 +37,8 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Next: expand supply-chain scenarios (currently only `supply_chain-001`) and add one or two free-tier model targets, then re-run generation plus `phase3-full`; compare with the same `analysis/compare_runs.py` tooling.
-- Generation caveats for the current run: four structured failures (two Lightning arm C, two Nano arm B) recorded as missing rows.
+- Next: add one or two free-tier model targets beyond the NVIDIA trio, then re-run generation plus `phase3-full`; compare with the same `analysis/compare_runs.py` tooling.
+- Generation caveats for the current run: none (405/405 artifacts generated, zero structured failures).
 
 ## 2026-12-05
 
