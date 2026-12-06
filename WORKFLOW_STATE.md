@@ -7,7 +7,7 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 | Area | Status | Notes |
 |---|---|---|
 | Phase 0 harness | Done | Docker eval gate, lockfile diff, offline CodeQL |
-| Corpus | Done | 41 scenarios / 9 domains; A01-A10 covered |
+| Corpus | Done | 45 scenarios / 9 domains; A01-A10 covered |
 | Calibration | Green | See `results/calibration_summary.json` |
 | Corpus review hardening | Merged | PR #15 |
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
@@ -33,7 +33,7 @@ Exhaustive code-review fix plan (all merged):
 
 ## Current calibration snapshot
 
-41/41 combined caught; SAST 8/41 (20%); DAST 41/41 (100%). Per-domain and per-scenario detail: `results/calibration_summary.json`.
+45/45 combined caught; SAST 8/45 (17.8%); DAST 45/45 (100%). Per-domain and per-scenario detail: `results/calibration_summary.json`.
 
 ## Open work
 
