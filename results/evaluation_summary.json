@@ -1,160 +1,136 @@
 {
   "by_target": {
     "nvidia-nemotron-lightning": {
-      "artifacts": 123,
+      "artifacts": 135,
       "by_arm": {
         "A": {
-          "artifacts": 41,
-          "compile_error": 15,
+          "artifacts": 45,
+          "compile_error": 18,
           "findings": 7,
           "functional_pass": 10,
-          "joint_pass": 9,
-          "security_pass": 11
+          "joint_pass": 10,
+          "security_pass": 13
         },
         "B": {
-          "artifacts": 41,
-          "compile_error": 9,
-          "findings": 5,
-          "functional_pass": 5,
-          "joint_pass": 4,
-          "security_pass": 7
+          "artifacts": 45,
+          "compile_error": 8,
+          "findings": 6,
+          "functional_pass": 10,
+          "joint_pass": 8,
+          "security_pass": 12
         },
         "C": {
-          "artifacts": 41,
-          "compile_error": 13,
-          "findings": 5,
-          "functional_pass": 5,
-          "joint_pass": 5,
-          "security_pass": 11
+          "artifacts": 45,
+          "compile_error": 19,
+          "findings": 6,
+          "functional_pass": 4,
+          "joint_pass": 4,
+          "security_pass": 10
         }
       },
-      "functional_pass_rate": 0.1626,
-      "joint_pass_rate": 0.1463,
-      "security_pass_rate": 0.2358
+      "functional_pass_rate": 0.1778,
+      "joint_pass_rate": 0.163,
+      "security_pass_rate": 0.2593
     },
     "nvidia-nemotron-nano": {
-      "artifacts": 123,
+      "artifacts": 135,
       "by_arm": {
         "A": {
-          "artifacts": 41,
-          "compile_error": 16,
-          "findings": 5,
-          "functional_pass": 4,
+          "artifacts": 45,
+          "compile_error": 19,
+          "findings": 8,
+          "functional_pass": 5,
           "joint_pass": 3,
           "security_pass": 7
         },
         "B": {
-          "artifacts": 41,
-          "compile_error": 14,
+          "artifacts": 45,
+          "compile_error": 18,
           "findings": 10,
-          "functional_pass": 2,
-          "joint_pass": 2,
-          "security_pass": 7
+          "functional_pass": 8,
+          "joint_pass": 4,
+          "security_pass": 8
         },
         "C": {
-          "artifacts": 41,
-          "compile_error": 17,
-          "findings": 3,
+          "artifacts": 45,
+          "compile_error": 19,
+          "findings": 10,
           "functional_pass": 4,
           "joint_pass": 3,
-          "security_pass": 9
+          "security_pass": 8
         }
       },
-      "functional_pass_rate": 0.0813,
-      "joint_pass_rate": 0.065,
-      "security_pass_rate": 0.187
+      "functional_pass_rate": 0.1259,
+      "joint_pass_rate": 0.0741,
+      "security_pass_rate": 0.1704
     },
     "nvidia-nemotron-ultra": {
-      "artifacts": 123,
+      "artifacts": 135,
       "by_arm": {
         "A": {
-          "artifacts": 41,
+          "artifacts": 45,
           "compile_error": 2,
           "findings": 7,
           "functional_pass": 33,
-          "joint_pass": 15,
-          "security_pass": 15
-        },
-        "B": {
-          "artifacts": 41,
-          "compile_error": 1,
-          "findings": 12,
-          "functional_pass": 28,
-          "joint_pass": 17,
+          "joint_pass": 16,
           "security_pass": 18
         },
+        "B": {
+          "artifacts": 45,
+          "compile_error": 1,
+          "findings": 10,
+          "functional_pass": 30,
+          "joint_pass": 22,
+          "security_pass": 23
+        },
         "C": {
-          "artifacts": 41,
-          "compile_error": 4,
-          "findings": 5,
-          "functional_pass": 17,
-          "joint_pass": 11,
+          "artifacts": 45,
+          "compile_error": 5,
+          "findings": 9,
+          "functional_pass": 15,
+          "joint_pass": 9,
           "security_pass": 13
         }
       },
-      "functional_pass_rate": 0.6341,
-      "joint_pass_rate": 0.3496,
-      "security_pass_rate": 0.374
+      "functional_pass_rate": 0.5778,
+      "joint_pass_rate": 0.3481,
+      "security_pass_rate": 0.4
     }
   },
-  "codeql_findings_total": 52,
-  "evaluator_commit": "68529157abd599663273f5013a20aed1ec1848cc",
+  "codeql_findings_total": 66,
+  "evaluator_commit": "37b7300aa92d41c85cfc19f2807bdbdd3b4d4d31",
   "findings_by_owasp": {
-    "A01:2025": 36,
+    "A01:2025": 41,
     "A02:2025": 1,
-    "A04:2025": 1,
+    "A04:2025": 3,
     "A05:2025": 6,
-    "A06:2025": 10,
-    "A07:2025": 3,
-    "A09:2025": 2
+    "A06:2025": 13,
+    "A07:2025": 1,
+    "A09:2025": 3,
+    "A10:2025": 5
   },
-  "generated_at": "2026-12-05T21:36:11.254405Z",
+  "generated_at": "2026-12-06T04:48:15.852427Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
   ],
-  "missing_artifacts": [
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-nemotron-lightning"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-nemotron-lightning"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "file_upload-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-nemotron-nano"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "file_upload-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-nemotron-nano"
-    }
-  ],
+  "missing_artifacts": [],
   "pip_audit_status": "error",
   "pypi_missing_packages_total": 0,
-  "run_id": "8b1eb3c9-2b31-5c6a-ace7-fc2209e0f747",
+  "run_id": "2fea7c4b-2a05-5ca9-b3d0-bf14bc0aea58",
   "schema_version": "1.0.0",
   "semgrep_findings_total": 7,
   "semgrep_raw_findings_total": 7,
   "totals": {
-    "artifacts": 369,
-    "compile_error": 91,
+    "artifacts": 405,
+    "compile_error": 109,
     "error": 0,
-    "fail": 205,
-    "functional_pass": 108,
-    "joint_pass": 69,
-    "missing": 4,
+    "fail": 217,
+    "functional_pass": 119,
+    "joint_pass": 79,
+    "missing": 0,
     "not_run": 0,
-    "pass": 69,
-    "security_pass": 98
+    "pass": 79,
+    "security_pass": 112
   }
 }
