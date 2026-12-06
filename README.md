@@ -18,7 +18,7 @@ Generated code is evaluated by the same harness for every arm: functional tests,
 
 | Path | Purpose |
 |---|---|
-| `corpus/prompts.yaml` | Arm-agnostic benchmark scenarios (41 across 9 domains) |
+| `corpus/prompts.yaml` | Arm-agnostic benchmark scenarios (45 across 9 domains) |
 | `corpus/templates.yaml` | Arm B preamble and Arm C review prompt |
 | `corpus/calibration/<id>/` | `secure.py` / `vuln.py` reference fixtures |
 | `corpus/tests/<id>/` | Functional + security tests per scenario |
