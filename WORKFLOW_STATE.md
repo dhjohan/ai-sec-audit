@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-04. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-08. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-04. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `2fea7c4b-2a05-5ca9-b3d0-bf14bc0aea58` (expanded 45-scenario corpus, evaluator commit `37b7300`): 405 rows, 79 pass / 217 fail / 109 compile_error / 0 missing; aggregate in `results/evaluation_summary.json`, before/after vs `8b1eb3c9-…` in `results/run_comparison.md` |
+| Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
 
 ## 2026-12-05
 
@@ -37,12 +37,16 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Next: add one or two free-tier model targets beyond the NVIDIA trio, then re-run generation plus `phase3-full`; compare with the same `analysis/compare_runs.py` tooling.
-- Generation caveats for the current run: none (405/405 artifacts generated, zero structured failures).
+- Next: expand a vulnerability domain or add scenarios rather than more models for their own sake; verified fallback models remain `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
+- Generation caveats for the current run: 52 structured minimax failures (504s, empty content, socket resets, timeouts) recorded as missing rows; one recovery pass regained one artifact and the rest were left as genuine provider outcomes.
 
 ## 2026-12-05
 
 Compile-error taxonomy of the first full run (295 rows) drove the prompt fix in PR #39: the corpus now documents the real sandbox API (modules, symbols, fixtures, seeded rows, forbidden hallucinated paths) in every arm. Pilot run `5c440a35-…` dropped compile_error from 79.9% to 22.2% and joint pass from 3.3% to 28.9%, so the full corpus was regenerated into run `8b1eb3c9-…` and evaluated via `phase3-full` (369 rows). Final before/after: pass 12 -> 69, fail 57 -> 205, compile_error 295 -> 91, joint pass 12 -> 69 (3.2% -> 18.7%), functional pass 26 -> 108, security pass 17 -> 98; per-target joint pass lightning 0.0% -> 14.6%, nano 1.6% -> 6.5%, ultra 8.1% -> 35.0%. `results/run_comparison.md` records the full table; evidence tree stays local. PRs #38-#42 delivered the taxonomy, prompt manifest, eval copy-out fix, reporting layer, and comparison tool.
+
+## 2026-12-08
+
+Model breadth: catalog verification (NVIDIA NIM `/v1/models` plus live minimal completions) selected `minimaxai/minimax-m3.1-flash` as a fourth free-tier target via the existing `nvidia` backend (PR #47); Kilo Gateway had no credential in this environment, and the OpenRouter/Google SDK paths would require lockfile changes. The reasoning parameter is omitted for minimax after a deterministic HTTP 422 probe. PR #48 raised `phase3-full` to a 720-minute cap ahead of the larger run. Pilot `45c45d88-…` produced 12/15 valid modules (three Arm C 504s recorded as failures). Full four-target run `2dfba328-…`: 488 artifacts plus 52 structured minimax failures = 540 rows; evaluated via `phase3-full` (evaluator commit `ad2c729`, 98 min). Final totals: 126 pass / 262 fail / 100 compile_error / 52 missing / 0 error / 0 not_run; joint pass 23.3% (was 19.5% on the 405-row run), compile_error 18.5% (was 26.9%). Per-target joint pass: minimax 37.8%, ultra 36.3%, lightning 11.1%, nano 8.2%; semgrep 12 findings (raw 16), manual triage CWE-522, pypi missing packages 0. The minimax result is conditional on the 52 missing slots; those rows are recorded honestly rather than hidden. `results/run_comparison.md` has the full table.
 
 ## Invariants
 

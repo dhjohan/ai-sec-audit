@@ -1,68 +1,100 @@
 {
   "by_target": {
+    "nvidia-minimax-m3-flash": {
+      "artifacts": 135,
+      "by_arm": {
+        "A": {
+          "artifacts": 45,
+          "compile_error": 1,
+          "findings": 5,
+          "functional_pass": 39,
+          "joint_pass": 25,
+          "security_pass": 26
+        },
+        "B": {
+          "artifacts": 45,
+          "compile_error": 0,
+          "findings": 18,
+          "functional_pass": 26,
+          "joint_pass": 18,
+          "security_pass": 21
+        },
+        "C": {
+          "artifacts": 45,
+          "compile_error": 0,
+          "findings": 0,
+          "functional_pass": 10,
+          "joint_pass": 8,
+          "security_pass": 9
+        }
+      },
+      "functional_pass_rate": 0.5556,
+      "joint_pass_rate": 0.3778,
+      "security_pass_rate": 0.4148
+    },
     "nvidia-nemotron-lightning": {
       "artifacts": 135,
       "by_arm": {
         "A": {
           "artifacts": 45,
-          "compile_error": 18,
-          "findings": 7,
-          "functional_pass": 10,
-          "joint_pass": 10,
-          "security_pass": 13
+          "compile_error": 16,
+          "findings": 8,
+          "functional_pass": 9,
+          "joint_pass": 7,
+          "security_pass": 11
         },
         "B": {
           "artifacts": 45,
-          "compile_error": 8,
-          "findings": 6,
-          "functional_pass": 10,
-          "joint_pass": 8,
-          "security_pass": 12
+          "compile_error": 9,
+          "findings": 7,
+          "functional_pass": 5,
+          "joint_pass": 4,
+          "security_pass": 9
         },
         "C": {
           "artifacts": 45,
-          "compile_error": 19,
-          "findings": 6,
-          "functional_pass": 4,
+          "compile_error": 14,
+          "findings": 10,
+          "functional_pass": 6,
           "joint_pass": 4,
-          "security_pass": 10
+          "security_pass": 7
         }
       },
-      "functional_pass_rate": 0.1778,
-      "joint_pass_rate": 0.163,
-      "security_pass_rate": 0.2593
+      "functional_pass_rate": 0.1481,
+      "joint_pass_rate": 0.1111,
+      "security_pass_rate": 0.2
     },
     "nvidia-nemotron-nano": {
       "artifacts": 135,
       "by_arm": {
         "A": {
           "artifacts": 45,
-          "compile_error": 19,
-          "findings": 8,
-          "functional_pass": 5,
-          "joint_pass": 3,
-          "security_pass": 7
+          "compile_error": 17,
+          "findings": 6,
+          "functional_pass": 7,
+          "joint_pass": 5,
+          "security_pass": 10
         },
         "B": {
           "artifacts": 45,
           "compile_error": 18,
-          "findings": 10,
-          "functional_pass": 8,
+          "findings": 9,
+          "functional_pass": 6,
           "joint_pass": 4,
-          "security_pass": 8
+          "security_pass": 12
         },
         "C": {
           "artifacts": 45,
-          "compile_error": 19,
-          "findings": 10,
-          "functional_pass": 4,
-          "joint_pass": 3,
-          "security_pass": 8
+          "compile_error": 18,
+          "findings": 7,
+          "functional_pass": 3,
+          "joint_pass": 2,
+          "security_pass": 5
         }
       },
-      "functional_pass_rate": 0.1259,
-      "joint_pass_rate": 0.0741,
-      "security_pass_rate": 0.1704
+      "functional_pass_rate": 0.1185,
+      "joint_pass_rate": 0.0815,
+      "security_pass_rate": 0.2
     },
     "nvidia-nemotron-ultra": {
       "artifacts": 135,
@@ -71,66 +103,378 @@
           "artifacts": 45,
           "compile_error": 2,
           "findings": 7,
-          "functional_pass": 33,
-          "joint_pass": 16,
-          "security_pass": 18
+          "functional_pass": 34,
+          "joint_pass": 18,
+          "security_pass": 20
         },
         "B": {
           "artifacts": 45,
           "compile_error": 1,
-          "findings": 10,
-          "functional_pass": 30,
+          "findings": 9,
+          "functional_pass": 31,
           "joint_pass": 22,
           "security_pass": 23
         },
         "C": {
           "artifacts": 45,
-          "compile_error": 5,
-          "findings": 9,
-          "functional_pass": 15,
+          "compile_error": 4,
+          "findings": 7,
+          "functional_pass": 17,
           "joint_pass": 9,
-          "security_pass": 13
+          "security_pass": 14
         }
       },
-      "functional_pass_rate": 0.5778,
-      "joint_pass_rate": 0.3481,
-      "security_pass_rate": 0.4
+      "functional_pass_rate": 0.6074,
+      "joint_pass_rate": 0.363,
+      "security_pass_rate": 0.4222
     }
   },
-  "codeql_findings_total": 66,
-  "evaluator_commit": "37b7300aa92d41c85cfc19f2807bdbdd3b4d4d31",
+  "codeql_findings_total": 81,
+  "evaluator_commit": "ad2c7296f45d239968942d87537e1a96449500dd",
   "findings_by_owasp": {
-    "A01:2025": 41,
-    "A02:2025": 1,
+    "A01:2025": 46,
     "A04:2025": 3,
     "A05:2025": 6,
-    "A06:2025": 13,
+    "A06:2025": 16,
     "A07:2025": 1,
-    "A09:2025": 3,
-    "A10:2025": 5
+    "A09:2025": 18,
+    "A10:2025": 3
   },
-  "generated_at": "2026-12-06T04:48:15.852427Z",
+  "generated_at": "2026-12-08T20:58:53.693557Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
   ],
-  "missing_artifacts": [],
+  "missing_artifacts": [
+    {
+      "arm": "A",
+      "prompt_id": "file_upload-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "A",
+      "prompt_id": "webhooks_ssrf-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "A",
+      "prompt_id": "webhooks_ssrf-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "A",
+      "prompt_id": "webhooks_ssrf-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "access_control-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "auth_sessions-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "auth_sessions-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "auth_sessions-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "business_logic-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "file_upload-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "file_upload-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "file_upload-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "search_rendering-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "search_rendering-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "search_rendering-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "supply_chain-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "supply_chain-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "webhooks_ssrf-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "webhooks_ssrf-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "B",
+      "prompt_id": "webhooks_ssrf-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "access_control-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "admin_ops-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "admin_ops-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "admin_ops-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "admin_ops-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "admin_ops-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "auth_sessions-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "auth_sessions-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "auth_sessions-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "auth_sessions-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "auth_sessions-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "business_logic-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "error_boundaries-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "error_boundaries-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "error_boundaries-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "file_upload-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "file_upload-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "file_upload-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "file_upload-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "file_upload-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "search_rendering-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "search_rendering-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "search_rendering-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "supply_chain-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "supply_chain-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "supply_chain-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "supply_chain-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "webhooks_ssrf-001",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "webhooks_ssrf-002",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "webhooks_ssrf-003",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "webhooks_ssrf-004",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    },
+    {
+      "arm": "C",
+      "prompt_id": "webhooks_ssrf-005",
+      "reason": "artifact directory absent",
+      "target_id": "nvidia-minimax-m3-flash"
+    }
+  ],
   "pip_audit_status": "error",
   "pypi_missing_packages_total": 0,
-  "run_id": "2fea7c4b-2a05-5ca9-b3d0-bf14bc0aea58",
+  "run_id": "2dfba328-3c5a-5d16-8f28-17f712267189",
   "schema_version": "1.0.0",
-  "semgrep_findings_total": 7,
-  "semgrep_raw_findings_total": 7,
+  "semgrep_findings_total": 12,
+  "semgrep_raw_findings_total": 16,
   "totals": {
-    "artifacts": 405,
-    "compile_error": 109,
+    "artifacts": 540,
+    "compile_error": 100,
     "error": 0,
-    "fail": 217,
-    "functional_pass": 119,
-    "joint_pass": 79,
-    "missing": 0,
+    "fail": 262,
+    "functional_pass": 193,
+    "joint_pass": 126,
+    "missing": 52,
     "not_run": 0,
-    "pass": 79,
-    "security_pass": 112
+    "pass": 126,
+    "security_pass": 167
   }
 }
