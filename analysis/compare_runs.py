@@ -34,6 +34,26 @@ STATUS_KEYS = (
 )
 RATE_KEYS = ("joint_pass_rate", "functional_pass_rate", "security_pass_rate")
 TARGET_METRIC_KEYS = (*RATE_KEYS, "artifacts")
+GENERATED_ONLY_METRIC_KEYS = (
+    "pass",
+    "fail",
+    "compile_error",
+    "functional_pass",
+    "security_pass",
+    "joint_pass",
+)
+GENERATED_ONLY_RATE_KEYS = (
+    "functional_pass_rate",
+    "security_pass_rate",
+    "joint_pass_rate",
+)
+TARGET_GENERATED_ONLY_KEYS = (
+    "generated_only_artifacts",
+    "generated_only_functional_pass_rate",
+    "generated_only_security_pass_rate",
+    "generated_only_joint_pass_rate",
+)
+GENERATED_ONLY_TABLE_FIELDS = ("Status", "baseline", "candidate", "rate delta")
 SUPPLY_COUNT_KEYS = (
     "semgrep_findings_total",
     "semgrep_raw_findings_total",
@@ -113,6 +133,63 @@ def _share(count: int, total: int) -> float:
     return round(count / total, 4) if total else 0.0
 
 
+def _missing_by_target(summary: Mapping[str, Any]) -> dict[str, int] | None:
+    entries = summary.get("missing_artifacts")
+    if not isinstance(entries, list):
+        return None
+    counts: dict[str, int] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        target = entry.get("target_id")
+        if isinstance(target, str):
+            counts[target] = counts.get(target, 0) + 1
+    return counts
+
+
+def _arm_count_sums(data: Mapping[str, Any]) -> dict[str, int] | None:
+    arms = data.get("by_arm")
+    if not isinstance(arms, dict):
+        return None
+    totals: dict[str, int] = {}
+    found = False
+    for arm in arms.values():
+        arm_map = _mapping(arm)
+        for rate_key in GENERATED_ONLY_RATE_KEYS:
+            key = rate_key.removesuffix("_rate")
+            if key in arm_map:
+                totals[key] = totals.get(key, 0) + _as_int(arm_map.get(key))
+                found = True
+    return totals if found else None
+
+
+def _target_count(
+    data: Mapping[str, Any], arm_sums: Mapping[str, int] | None, key: str
+) -> int | None:
+    if key in data:
+        return _as_int(data.get(key))
+    if arm_sums is not None and key in arm_sums:
+        return arm_sums[key]
+    return None
+
+
+def _generated_only_run(totals: Mapping[str, Any]) -> dict[str, Any]:
+    artifacts = _as_int(totals.get("artifacts"))
+    missing = _as_int(totals.get("missing"))
+    denominator = max(artifacts - missing, 0)
+    metrics: dict[str, Any] = {}
+    for key in GENERATED_ONLY_METRIC_KEYS:
+        count = _as_int(totals.get(key))
+        rate = round(count / denominator, 4) if denominator else 0.0
+        metrics[key] = {"count": count, "rate": rate}
+    return {
+        "artifacts": artifacts,
+        "missing": missing,
+        "denominator": denominator,
+        "metrics": metrics,
+    }
+
+
 def _cell_text(value: str) -> str:
     collapsed = " ".join(value.split())
     return collapsed.replace("|", "\\|")[:CELL_LIMIT]
@@ -149,8 +226,17 @@ def _section(title: str, body: Sequence[str]) -> list[str]:
 
 
 def summarize_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize one run summary into comparable fields with zero/null defaults."""
+    """Normalize one run summary into comparable fields with zero/null defaults.
+
+    Per-target missing counts come from the top-level ``missing_artifacts``
+    list grouped by ``target_id``. When that list is absent the per-target
+    missing count is unavailable, so generated-only denominators fall back to
+    the target artifact count. Per-target pass counts are read from the
+    target entry itself, or summed across ``by_arm`` arms when present; when
+    neither is available the generated-only rates are null.
+    """
     totals = _mapping(summary.get("totals"))
+    missing_by_target = _missing_by_target(summary)
     by_target: dict[str, Any] = {}
     for target, entry in sorted(_mapping(summary.get("by_target")).items()):
         data = _mapping(entry)
@@ -158,11 +244,32 @@ def summarize_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
         for key in RATE_KEYS:
             value = data.get(key)
             rates[key] = None if value is None else round(_as_float(value), 4)
-        by_target[target] = {"artifacts": _as_int(data.get("artifacts")), **rates}
+        artifacts = _as_int(data.get("artifacts"))
+        target_missing = None if missing_by_target is None else missing_by_target.get(target, 0)
+        denominator = max(artifacts - (target_missing or 0), 0)
+        arm_sums = _arm_count_sums(data)
+        generated_rates: dict[str, Any] = {}
+        for rate_key in GENERATED_ONLY_RATE_KEYS:
+            count_key = rate_key.removesuffix("_rate")
+            count = _target_count(data, arm_sums, count_key)
+            if count is None:
+                generated_rates[f"generated_only_{rate_key}"] = None
+            elif denominator:
+                generated_rates[f"generated_only_{rate_key}"] = round(count / denominator, 4)
+            else:
+                generated_rates[f"generated_only_{rate_key}"] = 0.0
+        by_target[target] = {
+            "artifacts": artifacts,
+            **rates,
+            "missing": target_missing,
+            "generated_only_artifacts": denominator,
+            **generated_rates,
+        }
     return {
         "run_id": _text(summary.get("run_id")),
         "evaluator_commit": _text(summary.get("evaluator_commit")),
         "totals": {key: _as_int(totals.get(key)) for key in STATUS_KEYS},
+        "generated_only": _generated_only_run(totals),
         "by_target": by_target,
         "supply_chain": {
             **{key: _as_int(summary.get(key)) for key in SUPPLY_COUNT_KEYS},
@@ -214,7 +321,8 @@ def _target_rows(
         base_entry = _mapping(base_targets.get(name))
         cand_entry = _mapping(cand_targets.get(name))
         metrics = {
-            key: _metric_row(base_entry.get(key), cand_entry.get(key)) for key in TARGET_METRIC_KEYS
+            key: _metric_row(base_entry.get(key), cand_entry.get(key))
+            for key in (*TARGET_METRIC_KEYS, *TARGET_GENERATED_ONLY_KEYS)
         }
         rows.append({"target": name, "metrics": metrics})
     return rows
@@ -269,6 +377,10 @@ def compare_runs(baseline: dict[str, object], candidate: dict[str, object]) -> d
             "evaluator_commit": cand["evaluator_commit"],
         },
         "status": _status_rows(base_totals, cand_totals),
+        "generated_only": {
+            "baseline": base["generated_only"],
+            "candidate": cand["generated_only"],
+        },
         "targets": _target_rows(
             _mapping(base["by_target"]),
             _mapping(cand["by_target"]),
@@ -346,6 +458,52 @@ def _target_section(comparison: Mapping[str, Any]) -> list[str]:
     return _section("Per-target comparison", _table(TARGET_TABLE_FIELDS, rows, range(2, 5)))
 
 
+def _generated_only_section(comparison: Mapping[str, Any]) -> list[str]:
+    generated = _mapping(comparison.get("generated_only"))
+    base = _mapping(generated.get("baseline"))
+    cand = _mapping(generated.get("candidate"))
+    base_den = _as_int(base.get("denominator"))
+    cand_den = _as_int(cand.get("denominator"))
+    base_metrics = _mapping(base.get("metrics"))
+    cand_metrics = _mapping(cand.get("metrics"))
+
+    def cell(metrics: Mapping[str, Any], key: str, denominator: int) -> tuple[str, float]:
+        metric = _mapping(metrics.get(key))
+        count = _as_int(metric.get("count"))
+        rate = _as_float(metric.get("rate"))
+        return f"{count}/{denominator} ({rate:.4f})", rate
+
+    rows: list[Sequence[str]] = []
+    for key in GENERATED_ONLY_METRIC_KEYS:
+        base_cell, base_rate = cell(base_metrics, key, base_den)
+        cand_cell, cand_rate = cell(cand_metrics, key, cand_den)
+        rows.append(
+            (_cell_text(key), base_cell, cand_cell, _value_text(cand_rate - base_rate))
+        )
+    body = [
+        f"denominators: baseline {base_den}, candidate {cand_den} (artifacts minus missing)",
+        "",
+    ]
+    body.extend(_table(GENERATED_ONLY_TABLE_FIELDS, rows, range(1, 4)))
+    target_lines: list[str] = []
+    entries = sorted(
+        _row_list(comparison.get("targets")), key=lambda entry: _text(entry.get("target"))
+    )
+    for entry in entries:
+        name = _cell_text(_text(entry.get("target")))
+        metric = _mapping(_mapping(entry.get("metrics")).get("generated_only_joint_pass_rate"))
+        target_lines.append(
+            f"- {name}: baseline {_value_text(metric.get('baseline'))}, "
+            f"candidate {_value_text(metric.get('candidate'))}, "
+            f"delta {_value_text(metric.get('delta'))}"
+        )
+    if target_lines:
+        body.append("")
+        body.append("Per-target generated-only joint_pass_rate:")
+        body.extend(target_lines)
+    return _section("Generated-only view", body)
+
+
 def _supply_chain_section(comparison: Mapping[str, Any]) -> list[str]:
     supply = _mapping(comparison.get("supply_chain"))
     rows = [
@@ -388,6 +546,7 @@ def render_comparison(comparison: dict[str, object]) -> str:
     lines.extend(_section("Runs", _table(RUN_TABLE_FIELDS, _run_rows(comparison))))
     lines.extend(_status_section(comparison))
     lines.extend(_target_section(comparison))
+    lines.extend(_generated_only_section(comparison))
     lines.extend(_supply_chain_section(comparison))
     lines.extend(_verdict_section(comparison))
     return "\n".join(lines)
