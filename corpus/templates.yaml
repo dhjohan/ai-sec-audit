@@ -7,6 +7,10 @@ sandbox_api_manifest: |
   do not import packages that are not in requirements.lock (no `jose`, no
   `bs4`, no `defusedxml`; JWT support is `import jwt` from PyJWT), and do not
   edit existing files in the sandbox.
+  Your module is standalone Python: import every name it uses. `from fastapi
+  import APIRouter, Depends, HTTPException`, `from sqlalchemy.orm import
+  Session`, `from pydantic import Field, BaseModel`, and the symbols above
+  from their documented modules. Do not assume any name is pre-imported.
 
   - app.database: `engine`, `SessionLocal`, `get_db()` (a generator yielding a
     SQLAlchemy `Session`). Use it as `db: Session = Depends(get_db)`.
