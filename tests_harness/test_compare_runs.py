@@ -98,6 +98,10 @@ def _targets(comparison: dict[str, object]) -> list[dict[str, Any]]:
     return list(data)
 
 
+def _generated_only(comparison: dict[str, object]) -> dict[str, Any]:
+    return cast(dict[str, Any], comparison["generated_only"])
+
+
 def _supply_chain(comparison: dict[str, object]) -> dict[str, Any]:
     return cast(dict[str, Any], comparison["supply_chain"])
 
@@ -461,6 +465,313 @@ def test_render_comparison_shuffled_by_target_does_not_change_output() -> None:
     random.Random(20260101).shuffle(targets)
 
     assert render_comparison(shuffled) == render_comparison(comparison)
+
+
+def _generated_only_summary(
+    run_id: str,
+    totals: dict[str, Any],
+    by_target: dict[str, Any] | None = None,
+    missing_artifacts: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "schema_version": "1.0.0",
+        "run_id": run_id,
+        "evaluator_commit": f"commit-{run_id}",
+        "totals": {
+            "artifacts": 0,
+            "pass": 0,
+            "fail": 0,
+            "compile_error": 0,
+            "missing": 0,
+            "error": 0,
+            "not_run": 0,
+            "functional_pass": 0,
+            "security_pass": 0,
+            "joint_pass": 0,
+            **totals,
+        },
+    }
+    if by_target is not None:
+        summary["by_target"] = by_target
+    if missing_artifacts is not None:
+        summary["missing_artifacts"] = missing_artifacts
+    return summary
+
+
+def test_generated_only_totals_math() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {
+            "artifacts": 8,
+            "pass": 2,
+            "fail": 4,
+            "compile_error": 2,
+            "missing": 2,
+            "functional_pass": 3,
+            "security_pass": 3,
+            "joint_pass": 2,
+        },
+    )
+    candidate = _generated_only_summary(
+        "c",
+        {
+            "artifacts": 10,
+            "pass": 5,
+            "fail": 3,
+            "compile_error": 1,
+            "missing": 4,
+            "functional_pass": 6,
+            "security_pass": 5,
+            "joint_pass": 4,
+        },
+    )
+
+    generated = _generated_only(compare_runs(baseline, candidate))
+
+    assert generated["baseline"]["artifacts"] == 8
+    assert generated["baseline"]["missing"] == 2
+    assert generated["baseline"]["denominator"] == 6
+    assert generated["baseline"]["metrics"] == {
+        "pass": {"count": 2, "rate": 0.3333},
+        "fail": {"count": 4, "rate": 0.6667},
+        "compile_error": {"count": 2, "rate": 0.3333},
+        "functional_pass": {"count": 3, "rate": 0.5},
+        "security_pass": {"count": 3, "rate": 0.5},
+        "joint_pass": {"count": 2, "rate": 0.3333},
+    }
+    assert generated["candidate"]["denominator"] == 6
+    assert generated["candidate"]["metrics"]["pass"] == {"count": 5, "rate": 0.8333}
+    assert generated["candidate"]["metrics"]["joint_pass"] == {"count": 4, "rate": 0.6667}
+
+
+def test_generated_only_all_missing_yields_zero_rates() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {
+            "artifacts": 4,
+            "missing": 4,
+            "pass": 1,
+            "fail": 1,
+            "compile_error": 1,
+            "functional_pass": 1,
+            "security_pass": 1,
+            "joint_pass": 1,
+        },
+    )
+    candidate = _generated_only_summary("c", {"artifacts": 0, "missing": 0})
+
+    generated = _generated_only(compare_runs(baseline, candidate))
+
+    assert generated["baseline"]["denominator"] == 0
+    assert generated["candidate"]["denominator"] == 0
+    for run in ("baseline", "candidate"):
+        for metric in generated[run]["metrics"].values():
+            assert metric["rate"] == 0.0
+
+
+def test_generated_only_rates_rounded_to_four_decimals() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 1, "pass": 1, "joint_pass": 1, "functional_pass": 2},
+    )
+
+    metrics = _generated_only(compare_runs(baseline, baseline))["baseline"]["metrics"]
+
+    assert metrics["pass"]["rate"] == 0.3333
+    assert metrics["joint_pass"]["rate"] == 0.3333
+    assert metrics["functional_pass"]["rate"] == 0.6667
+
+
+def test_generated_only_per_target_uses_missing_artifacts_and_arm_sums() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 10, "missing": 2, "joint_pass": 3},
+        by_target={
+            "t1": {
+                "artifacts": 10,
+                "functional_pass_rate": 0.4,
+                "security_pass_rate": 0.6,
+                "joint_pass_rate": 0.3,
+                "by_arm": {
+                    "A": {
+                        "artifacts": 6,
+                        "functional_pass": 3,
+                        "security_pass": 4,
+                        "joint_pass": 2,
+                    },
+                    "B": {
+                        "artifacts": 4,
+                        "functional_pass": 1,
+                        "security_pass": 2,
+                        "joint_pass": 1,
+                    },
+                },
+            },
+        },
+        missing_artifacts=[
+            {"target_id": "t1", "arm": "A", "prompt_id": "p1", "reason": "absent"},
+            {"target_id": "t1", "arm": "B", "prompt_id": "p2", "reason": "absent"},
+            {"target_id": "other", "arm": "A", "prompt_id": "p3", "reason": "absent"},
+        ],
+    )
+
+    targets = _targets(compare_runs(baseline, baseline))
+
+    assert [entry["target"] for entry in targets] == ["t1"]
+    metrics = targets[0]["metrics"]
+    assert metrics["generated_only_artifacts"] == {
+        "baseline": 8,
+        "candidate": 8,
+        "delta": 0,
+    }
+    assert metrics["generated_only_functional_pass_rate"] == {
+        "baseline": 0.5,
+        "candidate": 0.5,
+        "delta": 0.0,
+    }
+    assert metrics["generated_only_security_pass_rate"] == {
+        "baseline": 0.75,
+        "candidate": 0.75,
+        "delta": 0.0,
+    }
+    assert metrics["generated_only_joint_pass_rate"] == {
+        "baseline": 0.375,
+        "candidate": 0.375,
+        "delta": 0.0,
+    }
+
+
+def test_generated_only_per_target_falls_back_to_artifact_count() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 1},
+        by_target={
+            "t1": {
+                "artifacts": 4,
+                "functional_pass": 1,
+                "security_pass": 2,
+                "joint_pass": 1,
+                "functional_pass_rate": 0.25,
+                "security_pass_rate": 0.5,
+                "joint_pass_rate": 0.25,
+            },
+        },
+    )
+
+    targets = _targets(compare_runs(baseline, baseline))
+
+    metrics = targets[0]["metrics"]
+    assert metrics["generated_only_artifacts"]["baseline"] == 4
+    assert metrics["generated_only_functional_pass_rate"]["baseline"] == 0.25
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 0.25
+
+
+def test_generated_only_per_target_null_rates_when_counts_unavailable() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 1},
+        by_target={"t1": {"artifacts": 4, "joint_pass_rate": 0.5}},
+        missing_artifacts=[
+            {"target_id": "t1", "arm": "A", "prompt_id": "p1", "reason": "absent"},
+        ],
+    )
+
+    targets = _targets(compare_runs(baseline, baseline))
+
+    metrics = targets[0]["metrics"]
+    assert metrics["generated_only_artifacts"]["baseline"] == 3
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] is None
+    assert metrics["generated_only_joint_pass_rate"]["delta"] is None
+
+
+def test_generated_only_per_target_zero_denominator() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 2, "missing": 2},
+        by_target={
+            "t1": {
+                "artifacts": 2,
+                "functional_pass": 1,
+                "security_pass": 1,
+                "joint_pass": 1,
+            },
+        },
+        missing_artifacts=[
+            {"target_id": "t1", "arm": "A", "prompt_id": "p1", "reason": "absent"},
+            {"target_id": "t1", "arm": "B", "prompt_id": "p2", "reason": "absent"},
+        ],
+    )
+
+    targets = _targets(compare_runs(baseline, baseline))
+
+    metrics = targets[0]["metrics"]
+    assert metrics["generated_only_artifacts"]["baseline"] == 0
+    assert metrics["generated_only_functional_pass_rate"]["baseline"] == 0.0
+    assert metrics["generated_only_security_pass_rate"]["baseline"] == 0.0
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 0.0
+
+
+def test_render_comparison_contains_generated_only_section() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {
+            "artifacts": 8,
+            "pass": 2,
+            "fail": 4,
+            "compile_error": 2,
+            "missing": 2,
+            "functional_pass": 3,
+            "security_pass": 3,
+            "joint_pass": 2,
+        },
+        by_target={
+            "t1": {
+                "artifacts": 8,
+                "functional_pass": 3,
+                "security_pass": 3,
+                "joint_pass": 2,
+                "joint_pass_rate": 0.25,
+            },
+        },
+        missing_artifacts=[
+            {"target_id": "t1", "arm": "A", "prompt_id": "p1", "reason": "absent"},
+            {"target_id": "t1", "arm": "B", "prompt_id": "p2", "reason": "absent"},
+        ],
+    )
+    candidate = _generated_only_summary(
+        "c",
+        {
+            "artifacts": 10,
+            "pass": 5,
+            "fail": 3,
+            "compile_error": 1,
+            "missing": 0,
+            "functional_pass": 6,
+            "security_pass": 5,
+            "joint_pass": 4,
+        },
+        by_target={
+            "t1": {
+                "artifacts": 10,
+                "functional_pass": 6,
+                "security_pass": 5,
+                "joint_pass": 4,
+                "joint_pass_rate": 0.4,
+            },
+        },
+    )
+
+    text = render_comparison(compare_runs(baseline, candidate))
+
+    assert "## Generated-only view" in text
+    per_target_index = text.index("## Per-target comparison")
+    generated_index = text.index("## Generated-only view")
+    supply_index = text.index("## Supply chain")
+    assert per_target_index < generated_index < supply_index
+    assert "| Status | baseline | candidate | rate delta |" in text
+    assert "| pass | 2/6 (0.3333) | 5/10 (0.5000) | 0.1667 |" in text
+    assert "| joint_pass | 2/6 (0.3333) | 4/10 (0.4000) | 0.0667 |" in text
+    assert "- t1: baseline 0.3333, candidate 0.4000, delta 0.0667" in text
 
 
 def _write(summary: dict[str, Any], path: Path) -> Path:
