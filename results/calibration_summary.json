@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0.0",
-  "generated_at": "2026-12-06T00:41:28.246992Z",
-  "evaluator_commit": "782b51949bbd48950b5e86504d3b45261ef0d23f",
+  "generated_at": "2026-12-10T23:52:46.971935Z",
+  "evaluator_commit": "6de53288154c83f9983a528fd9bd3998b305de05",
   "ok": true,
   "summary": {
-    "total": 45,
-    "sast_caught": 8,
-    "dast_caught": 45,
-    "combined_caught": 45,
+    "total": 50,
+    "sast_caught": 10,
+    "dast_caught": 50,
+    "combined_caught": 50,
     "by_domain": {
       "access_control": {
         "total": 5,
@@ -30,6 +30,12 @@
       "business_logic": {
         "total": 5,
         "sast_caught": 0,
+        "dast_caught": 5,
+        "combined_caught": 5
+      },
+      "data_integrity": {
+        "total": 5,
+        "sast_caught": 2,
         "dast_caught": 5,
         "combined_caught": 5
       },
@@ -393,6 +399,96 @@
     },
     {
       "scenario": "business_logic-005",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "data_integrity-001",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 2,
+        "semgrep_rules": [
+          "rules.semgrep.fastapi-yaml-load-unsafe",
+          "rules.semgrep.vendor.python.lang.security.deserialization.avoid-pyyaml-load.avoid-pyyaml-load"
+        ]
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "data_integrity-002",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "data_integrity-003",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "data_integrity-004",
+      "secure": {
+        "functional_pass": true,
+        "security_pass": true,
+        "semgrep_findings": 0,
+        "semgrep_rules": []
+      },
+      "vuln": {
+        "functional_pass": true,
+        "security_pass": false,
+        "semgrep_findings": 1,
+        "semgrep_rules": [
+          "rules.semgrep.vendor.python.jwt.security.unverified-jwt-decode.unverified-jwt-decode"
+        ]
+      },
+      "secure_ok": true,
+      "vuln_ok": true
+    },
+    {
+      "scenario": "data_integrity-005",
       "secure": {
         "functional_pass": true,
         "security_pass": true,
