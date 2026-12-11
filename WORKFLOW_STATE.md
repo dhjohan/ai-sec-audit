@@ -7,7 +7,7 @@ Last updated: 2026-12-08. Keep this file small; link to generated sources instea
 | Area | Status | Notes |
 |---|---|---|
 | Phase 0 harness | Done | Docker eval gate, lockfile diff, offline CodeQL |
-| Corpus | Done | 45 scenarios / 9 domains; A01-A10 covered |
+| Corpus | Done | 50 scenarios / 10 domains; A01-A10 covered |
 | Calibration | Green | See `results/calibration_summary.json` |
 | Corpus review hardening | Merged | PR #15 |
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
@@ -33,11 +33,11 @@ Exhaustive code-review fix plan (all merged):
 
 ## Current calibration snapshot
 
-45/45 combined caught; SAST 8/45 (17.8%); DAST 45/45 (100%). Per-domain and per-scenario detail: `results/calibration_summary.json`.
+50/50 combined caught; SAST 10/50 (20.0%); DAST 50/50 (100%). Per-domain and per-scenario detail: `results/calibration_summary.json`.
 
 ## Open work
 
-- Next: expand a vulnerability domain or add scenarios rather than more models for their own sake; verified fallback models remain `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
+- Next: regenerate all four targets on the 50-scenario corpus (600 rows) and re-run `phase3-full`; then record the new aggregate and compare against `2dfba328-…` with the generated-only rates. Verified fallback model: `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
 - Generation caveats for the current run: 52 structured minimax failures (504s, empty content, socket resets, timeouts) recorded as missing rows; one recovery pass regained one artifact and the rest were left as genuine provider outcomes.
 
 ## 2026-12-05
@@ -47,6 +47,10 @@ Compile-error taxonomy of the first full run (295 rows) drove the prompt fix in 
 ## 2026-12-08
 
 Model breadth: catalog verification (NVIDIA NIM `/v1/models` plus live minimal completions) selected `minimaxai/minimax-m3.1-flash` as a fourth free-tier target via the existing `nvidia` backend (PR #47); Kilo Gateway had no credential in this environment, and the OpenRouter/Google SDK paths would require lockfile changes. The reasoning parameter is omitted for minimax after a deterministic HTTP 422 probe. PR #48 raised `phase3-full` to a 720-minute cap ahead of the larger run. Pilot `45c45d88-…` produced 12/15 valid modules (three Arm C 504s recorded as failures). Full four-target run `2dfba328-…`: 488 artifacts plus 52 structured minimax failures = 540 rows; evaluated via `phase3-full` (evaluator commit `ad2c729`, 98 min). Final totals: 126 pass / 262 fail / 100 compile_error / 52 missing / 0 error / 0 not_run; joint pass 23.3% (was 19.5% on the 405-row run), compile_error 18.5% (was 26.9%). Per-target joint pass: minimax 37.8%, ultra 36.3%, lightning 11.1%, nano 8.2%; semgrep 12 findings (raw 16), manual triage CWE-522, pypi missing packages 0. The minimax result is conditional on the 52 missing slots; those rows are recorded honestly rather than hidden. `results/run_comparison.md` has the full table.
+
+## 2026-12-10
+
+Import-hygiene follow-up after the 100-row compile_error taxonomy of run `2dfba328-…`: 74% were NameErrors for names the model never imported (nano 53, lightning 39, ultra 7, minimax 1), not sandbox-contract errors, so PR #50 added a one-line "import every name you use" requirement to the arm manifest; nano pilot import-success went 9/14 -> 13/15 (PR #50). PR #51 added generated-only (missing-excluded) per-target rates to `analysis/compare_runs`. Corpus expanded with the `data_integrity` A08:2025 domain (5 scenarios, PR #52): YAML bundle import, HMAC release verification, staged-artifact digest, partner JWT, pickle-vs-JSON snapshot; full recalibration is 50/50 caught, SAST 10/50. Next: full four-target regeneration (600 rows) and `phase3-full` re-evaluation including the new domain.
 
 ## Invariants
 
