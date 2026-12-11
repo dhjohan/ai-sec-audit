@@ -1097,19 +1097,13 @@ def run_pip_audit(
             "error": str(error),
         }
         return findings, STATUS_ERROR, audit_summary
-    if completed.returncode != 0:
-        audit_summary = {
-            "dependencies_audited": len(dependencies),
-            "status": STATUS_ERROR,
-            "stderr": completed.stderr[-2000:],
-        }
-        return findings, STATUS_ERROR, audit_summary
     payload = read_json(output_path)
     if payload is None:
         audit_summary = {
             "dependencies_audited": len(dependencies),
             "status": STATUS_ERROR,
-            "stderr": "pip-audit output unreadable",
+            "exit_code": completed.returncode,
+            "stderr": completed.stderr[-2000:],
         }
         return findings, STATUS_ERROR, audit_summary
     for item in payload.get("dependencies", []):
@@ -1128,10 +1122,11 @@ def run_pip_audit(
             )
     audit_summary = {
         "dependencies_audited": len(dependencies),
-        "status": STATUS_OK,
+        "status": STATUS_FAIL if findings else STATUS_PASS,
+        "exit_code": completed.returncode,
         "packages_with_vulnerabilities": len(findings),
     }
-    return findings, STATUS_FAIL if findings else STATUS_PASS, audit_summary
+    return findings, str(audit_summary["status"]), audit_summary
 
 
 def stage_codeql(
@@ -1266,8 +1261,12 @@ def evaluate_run(
 
     pip_audit_findings: dict[str, list[dict[str, object]]] = {}
     pip_audit_status = STATUS_MISSING
+    pip_audit_summary: dict[str, object] = {
+        "dependencies_audited": 0,
+        "status": STATUS_MISSING,
+    }
     if "sca" in config.stages:
-        pip_audit_findings, pip_audit_status, _ = run_pip_audit(
+        pip_audit_findings, pip_audit_status, pip_audit_summary = run_pip_audit(
             discovered.records, config, runner
         )
 
@@ -1332,6 +1331,7 @@ def evaluate_run(
         config.run_id,
         evaluations,
         pip_audit_status=pip_audit_status,
+        pip_audit_summary=pip_audit_summary,
         integrity_failures=discovered.failures,
         missing=discovered.missing,
     )
@@ -1432,6 +1432,7 @@ def summarize(
     pip_audit_status: str,
     integrity_failures: Sequence[IntegrityFailure],
     missing: Sequence[IntegrityFailure],
+    pip_audit_summary: dict[str, object] | None = None,
 ) -> dict[str, object]:
     for evaluation in evaluations:
         evaluation["status"] = _final_status(evaluation)
@@ -1491,6 +1492,7 @@ def summarize(
             len(_list_field(item, "pypi_missing")) for item in evaluations
         ),
         "pip_audit_status": pip_audit_status,
+        "pip_audit": dict(pip_audit_summary or {"status": pip_audit_status}),
         "integrity_failures": [
             {
                 "target_id": item.target_id,

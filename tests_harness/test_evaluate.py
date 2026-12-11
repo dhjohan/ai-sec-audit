@@ -1715,6 +1715,73 @@ def test_run_pip_audit_pins_installed_distributions(tmp_path: Path) -> None:
     assert summary["dependencies_audited"] == 2
 
 
+def test_run_pip_audit_keeps_findings_on_nonzero_exit(tmp_path: Path) -> None:
+    manifest = _manifest().model_copy(update={"dependencies": ["fastapi"]})
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=manifest,
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output_index = argv.index("--output") + 1
+        Path(argv[output_index]).write_text(
+            json.dumps(
+                {
+                    "dependencies": [
+                        {
+                            "name": "fastapi",
+                            "version": "0.115.6",
+                            "vulns": [
+                                {
+                                    "id": "GHSA-x",
+                                    "fix_versions": ["0.116.0"],
+                                    "description": "demo",
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        return CommandResult(1, "", "", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert status == STATUS_FAIL
+    assert findings["fastapi"][0]["id"] == "GHSA-x"
+    assert summary["status"] == STATUS_FAIL
+    assert summary["exit_code"] == 1
+
+
+def test_run_pip_audit_records_unreadable_output(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        return CommandResult(2, "", "audit backend down", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert findings == {}
+    assert status == STATUS_ERROR
+    assert summary["status"] == STATUS_ERROR
+    assert summary["exit_code"] == 2
+    assert "audit backend down" in str(summary["stderr"])
+
+
 def test_stage_sca_matches_pip_audit_names_case_insensitively(tmp_path: Path) -> None:
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
