@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-08. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-11. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -14,6 +14,7 @@ Last updated: 2026-12-08. Keep this file small; link to generated sources instea
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
+| Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
 
 ## 2026-12-05
 
@@ -51,6 +52,10 @@ Model breadth: catalog verification (NVIDIA NIM `/v1/models` plus live minimal c
 ## 2026-12-10
 
 Import-hygiene follow-up after the 100-row compile_error taxonomy of run `2dfba328-…`: 74% were NameErrors for names the model never imported (nano 53, lightning 39, ultra 7, minimax 1), not sandbox-contract errors, so PR #50 added a one-line "import every name you use" requirement to the arm manifest; nano pilot import-success went 9/14 -> 13/15 (PR #50). PR #51 added generated-only (missing-excluded) per-target rates to `analysis/compare_runs`. Corpus expanded with the `data_integrity` A08:2025 domain (5 scenarios, PR #52): YAML bundle import, HMAC release verification, staged-artifact digest, partner JWT, pickle-vs-JSON snapshot; full recalibration is 50/50 caught, SAST 10/50. Next: full four-target regeneration (600 rows) and `phase3-full` re-evaluation including the new domain.
+
+## 2026-12-11
+
+Independent audit of the measurement instrument (read-only over commit `70175c5`): every aggregate in `results/evaluation_summary.json` was reproduced from `results/evaluation/evaluations.jsonl` and the 488-artifact sha256 chain verified; calibration differential run separately per secure/vuln pair (50/50 clean, vuln security caught, zero skips). Probes proved two real defects: a generated endpoint that rewrites the collected test objects scored `pass` with no implementation, and pip-audit exit code 1 (vulnerabilities found) was classified as a stage error with the findings discarded. Mutation testing proved the security gate of `_final_status` untested (370/370 survived), now fixed. Merged fixes: #58 security-gate e2e test, #55 action SHA pins + credential persistence, #56 pip-audit findings, #59 dynamic oracle-tamper detection, #60 empty artifact dirs, #57 comparison verdict consistency (raw vs generated-only), #61 taxonomy totals, #65 static oracle-policy screen, #66 drift-comparison type safety. Harness grew 230 -> 264 tests; gates (ruff, mypy, pytest, calibrate 50/50) green at `9cdbebc`. Remaining audit items deliberately deferred: eval-image reproducibility and hash-pinned sandbox lock (they change `versions.lock.json` / `requirements.lock`, run-id inputs, so they wait for the in-flight 600-row run `894c72f1-…` to be recorded), plus the sandbox-app hardening batch (fail-closed SECRET_KEY, strict cookie flag parsing, password echo in 422 bodies, deterministic tamper test).
 
 ## Invariants
 
