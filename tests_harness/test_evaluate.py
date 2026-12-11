@@ -1257,6 +1257,27 @@ class _StaticChecker:
         return package != "totally_made_up_pkg"
 
 
+def test_discover_run_flags_empty_artifact_directory(tmp_path: Path) -> None:
+    _write_artifact(tmp_path)
+    run_root = tmp_path / str(RUN_ID)
+    empty = run_root / "nvidia-nemotron-lightning" / "B" / "access_control-001"
+    empty.mkdir(parents=True)
+    discovered = discover_run(
+        run_root,
+        expected_targets=("nvidia-nemotron-lightning",),
+        expected_prompts=("access_control-001",),
+    )
+    reasons = {
+        (item.target_id, item.arm.value, item.prompt_id): item.reason
+        for item in discovered.missing
+    }
+    assert (
+        reasons[("nvidia-nemotron-lightning", "B", "access_control-001")]
+        == "artifact directory has no manifest"
+    )
+    assert len(discovered.records) == 1
+
+
 def test_evaluate_run_records_missing_artifacts(tmp_path: Path) -> None:
     run_root = tmp_path / "runs"
     _write_artifact(run_root)
