@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -77,32 +78,53 @@ NONE_TEXT = "none"
 CELL_LIMIT = 200
 
 
-def _as_int(value: object) -> int:
+class CompareInputError(ValueError):
+    """Raised when a run summary contains a present value that cannot be compared."""
+
+
+def _invalid(key: str, value: object) -> CompareInputError:
+    return CompareInputError(f"invalid value for {key}: {value!r}")
+
+
+def _as_int(value: object, key: str = "value") -> int:
+    if value is None:
+        return 0
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):
         return value
     if isinstance(value, float):
+        if not math.isfinite(value):
+            raise _invalid(key, value)
         return int(value)
     if isinstance(value, str):
         try:
             return int(value.strip())
         except ValueError:
-            return 0
-    return 0
+            raise _invalid(key, value) from None
+    raise _invalid(key, value)
 
 
-def _as_float(value: object) -> float:
+def _as_float(value: object, key: str = "value") -> float:
+    if value is None:
+        return 0.0
     if isinstance(value, bool):
         return float(value)
-    if isinstance(value, int | float):
+    if isinstance(value, int):
         return float(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise _invalid(key, value)
+        return value
     if isinstance(value, str):
         try:
-            return float(value.strip())
+            parsed = float(value.strip())
         except ValueError:
-            return 0.0
-    return 0.0
+            raise _invalid(key, value) from None
+        if not math.isfinite(parsed):
+            raise _invalid(key, value)
+        return parsed
+    raise _invalid(key, value)
 
 
 def _text(value: object, default: str = UNKNOWN) -> str:
@@ -138,49 +160,71 @@ def _missing_by_target(summary: Mapping[str, Any]) -> dict[str, int] | None:
     if not isinstance(entries, list):
         return None
     counts: dict[str, int] = {}
+    seen: set[tuple[str, str, str]] = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         target = entry.get("target_id")
-        if isinstance(target, str):
-            counts[target] = counts.get(target, 0) + 1
+        if not isinstance(target, str):
+            continue
+        identity = (
+            target,
+            _text(entry.get("arm"), NONE_TEXT),
+            _text(entry.get("prompt_id"), NONE_TEXT),
+        )
+        if identity in seen:
+            continue
+        seen.add(identity)
+        counts[target] = counts.get(target, 0) + 1
     return counts
 
 
-def _arm_count_sums(data: Mapping[str, Any]) -> dict[str, int] | None:
+def _arm_count_sums(data: Mapping[str, Any], target: str) -> dict[str, int] | None:
     arms = data.get("by_arm")
-    if not isinstance(arms, dict):
+    if arms is None:
         return None
+    if not isinstance(arms, dict):
+        raise CompareInputError(f"invalid value for by_target.{target}.by_arm: {arms!r}")
     totals: dict[str, int] = {}
     found = False
-    for arm in arms.values():
+    for arm_name, arm in sorted(arms.items()):
         arm_map = _mapping(arm)
         for rate_key in GENERATED_ONLY_RATE_KEYS:
             key = rate_key.removesuffix("_rate")
             if key in arm_map:
-                totals[key] = totals.get(key, 0) + _as_int(arm_map.get(key))
+                totals[key] = totals.get(key, 0) + _as_int(
+                    arm_map.get(key), f"by_target.{target}.by_arm.{arm_name}.{key}"
+                )
                 found = True
     return totals if found else None
 
 
 def _target_count(
-    data: Mapping[str, Any], arm_sums: Mapping[str, int] | None, key: str
+    data: Mapping[str, Any],
+    arm_sums: Mapping[str, int] | None,
+    key: str,
+    target: str,
 ) -> int | None:
     if key in data:
-        return _as_int(data.get(key))
+        return _as_int(data.get(key), f"by_target.{target}.{key}")
     if arm_sums is not None and key in arm_sums:
         return arm_sums[key]
     return None
 
 
 def _generated_only_run(totals: Mapping[str, Any]) -> dict[str, Any]:
-    artifacts = _as_int(totals.get("artifacts"))
-    missing = _as_int(totals.get("missing"))
+    artifacts = _as_int(totals.get("artifacts"), "totals.artifacts")
+    missing = _as_int(totals.get("missing"), "totals.missing")
     denominator = max(artifacts - missing, 0)
     metrics: dict[str, Any] = {}
     for key in GENERATED_ONLY_METRIC_KEYS:
-        count = _as_int(totals.get(key))
-        rate = round(count / denominator, 4) if denominator else 0.0
+        count = _as_int(totals.get(key), f"totals.{key}")
+        if denominator == 0:
+            rate: float | None = 0.0
+        elif count > denominator:
+            rate = None
+        else:
+            rate = round(count / denominator, 4)
         metrics[key] = {"count": count, "rate": rate}
     return {
         "artifacts": artifacts,
@@ -228,36 +272,71 @@ def _section(title: str, body: Sequence[str]) -> list[str]:
 def summarize_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize one run summary into comparable fields with zero/null defaults.
 
-    Per-target missing counts come from the top-level ``missing_artifacts``
-    list grouped by ``target_id``. When that list is absent the per-target
-    missing count is unavailable, so generated-only denominators fall back to
-    the target artifact count. Per-target pass counts are read from the
-    target entry itself, or summed across ``by_arm`` arms when present; when
-    neither is available the generated-only rates are null.
+    Absent keys keep zero/null defaults, but a present value of the wrong
+    shape or type raises :class:`CompareInputError`. Per-target missing
+    counts come from the top-level ``missing_artifacts`` list, deduplicated by
+    ``(target_id, arm, prompt_id)`` and grouped by ``target_id``. When that
+    list is unavailable while ``totals.missing`` is positive, per-target
+    generated-only rates are null instead of silently assuming no misses.
+    Per-target pass counts are read from the target entry itself, or summed
+    across ``by_arm`` arms when present; when neither is available the
+    generated-only rates are null. Inconsistent per-target sums are reported
+    as warnings rather than raising.
     """
-    totals = _mapping(summary.get("totals"))
+    raw_totals = summary.get("totals")
+    if raw_totals is not None and not isinstance(raw_totals, dict):
+        raise CompareInputError(f"invalid value for totals: {raw_totals!r}")
+    totals = _mapping(raw_totals)
+    raw_by_target = summary.get("by_target")
+    if raw_by_target is not None and not isinstance(raw_by_target, dict):
+        raise CompareInputError(f"invalid value for by_target: {raw_by_target!r}")
+    totals_artifacts = _as_int(totals.get("artifacts"), "totals.artifacts")
+    totals_missing = _as_int(totals.get("missing"), "totals.missing")
     missing_by_target = _missing_by_target(summary)
+    attribution_available = missing_by_target is not None or totals_missing == 0
+    warnings: list[str] = []
+    if totals_missing > 0 and missing_by_target is None:
+        warnings.append(
+            "per-target missing attribution unavailable; generated-only rates omitted"
+        )
     by_target: dict[str, Any] = {}
-    for target, entry in sorted(_mapping(summary.get("by_target")).items()):
-        data = _mapping(entry)
+    target_artifact_sum = 0
+    for target, entry in sorted(_mapping(raw_by_target).items()):
+        if not isinstance(entry, dict):
+            raise CompareInputError(f"invalid value for by_target.{target}: {entry!r}")
+        data = entry
         rates: dict[str, Any] = {}
         for key in RATE_KEYS:
             value = data.get(key)
-            rates[key] = None if value is None else round(_as_float(value), 4)
-        artifacts = _as_int(data.get("artifacts"))
-        target_missing = None if missing_by_target is None else missing_by_target.get(target, 0)
-        denominator = max(artifacts - (target_missing or 0), 0)
-        arm_sums = _arm_count_sums(data)
+            rates[key] = (
+                None if value is None else round(_as_float(value, f"by_target.{target}.{key}"), 4)
+            )
+        artifacts = _as_int(data.get("artifacts"), f"by_target.{target}.artifacts")
+        target_artifact_sum += artifacts
+        if not attribution_available:
+            target_missing: int | None = None
+        elif missing_by_target is None:
+            target_missing = 0
+        else:
+            target_missing = missing_by_target.get(target, 0)
+        denominator = None if target_missing is None else max(artifacts - target_missing, 0)
+        arm_sums = _arm_count_sums(data, target)
         generated_rates: dict[str, Any] = {}
         for rate_key in GENERATED_ONLY_RATE_KEYS:
             count_key = rate_key.removesuffix("_rate")
-            count = _target_count(data, arm_sums, count_key)
-            if count is None:
+            count = _target_count(data, arm_sums, count_key, target)
+            if count is None or denominator is None:
                 generated_rates[f"generated_only_{rate_key}"] = None
-            elif denominator:
-                generated_rates[f"generated_only_{rate_key}"] = round(count / denominator, 4)
-            else:
+            elif denominator == 0:
                 generated_rates[f"generated_only_{rate_key}"] = 0.0
+            elif count > denominator:
+                generated_rates[f"generated_only_{rate_key}"] = None
+                warnings.append(
+                    f"{target}: {count_key} count {count} exceeds "
+                    f"generated-only denominator {denominator}"
+                )
+            else:
+                generated_rates[f"generated_only_{rate_key}"] = round(count / denominator, 4)
         by_target[target] = {
             "artifacts": artifacts,
             **rates,
@@ -265,14 +344,31 @@ def summarize_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             "generated_only_artifacts": denominator,
             **generated_rates,
         }
+    if raw_by_target and target_artifact_sum != totals_artifacts:
+        warnings.append(
+            f"per-target artifacts sum {target_artifact_sum} != "
+            f"totals.artifacts {totals_artifacts}"
+        )
+    if missing_by_target is not None and (totals_missing > 0 or missing_by_target):
+        attributed_missing = sum(missing_by_target.values())
+        if attributed_missing != totals_missing:
+            warnings.append(
+                f"attributed missing {attributed_missing} != totals.missing {totals_missing}"
+            )
+    generated_only = _generated_only_run(totals)
+    generated_only["warnings"] = warnings
     return {
         "run_id": _text(summary.get("run_id")),
         "evaluator_commit": _text(summary.get("evaluator_commit")),
-        "totals": {key: _as_int(totals.get(key)) for key in STATUS_KEYS},
-        "generated_only": _generated_only_run(totals),
+        "totals": {
+            key: _as_int(totals.get(key), f"totals.{key}") for key in STATUS_KEYS
+        },
+        "generated_only": generated_only,
         "by_target": by_target,
         "supply_chain": {
-            **{key: _as_int(summary.get(key)) for key in SUPPLY_COUNT_KEYS},
+            **{
+                key: _as_int(summary.get(key), key) for key in SUPPLY_COUNT_KEYS
+            },
             "manual_triage": sorted(set(_string_list(summary.get("manual_triage")))),
         },
     }
@@ -339,24 +435,48 @@ def _triage_row(base_triage: Sequence[str], cand_triage: Sequence[str]) -> dict[
     }
 
 
+def _compare_fractions(
+    base_count: int, base_total: int, cand_count: int, cand_total: int
+) -> str:
+    if base_total == 0 and cand_total == 0:
+        return "unchanged"
+    if base_total == 0:
+        return "improved" if cand_count > 0 else "unchanged"
+    if cand_total == 0:
+        return "regressed" if base_count > 0 else "unchanged"
+    left = base_count * cand_total
+    right = cand_count * base_total
+    if right > left:
+        return "improved"
+    if right < left:
+        return "regressed"
+    return "unchanged"
+
+
 def _verdict(base_totals: Mapping[str, Any], cand_totals: Mapping[str, Any]) -> dict[str, Any]:
     base_artifacts = _as_int(base_totals.get("artifacts"))
     cand_artifacts = _as_int(cand_totals.get("artifacts"))
-    base_joint = _share(_as_int(base_totals.get("joint_pass")), base_artifacts)
-    cand_joint = _share(_as_int(cand_totals.get("joint_pass")), cand_artifacts)
+    base_joint = _as_int(base_totals.get("joint_pass"))
+    cand_joint = _as_int(cand_totals.get("joint_pass"))
     base_compile = _share(_as_int(base_totals.get("compile_error")), base_artifacts)
     cand_compile = _share(_as_int(cand_totals.get("compile_error")), cand_artifacts)
-    if cand_joint > base_joint:
-        verdict = "improved"
-    elif cand_joint < base_joint:
-        verdict = "regressed"
-    else:
-        verdict = "unchanged"
-    return {
+    verdict = _compare_fractions(base_joint, base_artifacts, cand_joint, cand_artifacts)
+    result: dict[str, Any] = {
         "compile_error_rate_delta": round(cand_compile - base_compile, 4),
-        "joint_pass_rate_delta": round(cand_joint - base_joint, 4),
+        "joint_pass_rate_delta": round(
+            _share(cand_joint, cand_artifacts) - _share(base_joint, base_artifacts), 4
+        ),
         "verdict": verdict,
     }
+    base_missing = _as_int(base_totals.get("missing"))
+    cand_missing = _as_int(cand_totals.get("missing"))
+    if base_missing > 0 or cand_missing > 0:
+        base_generated = max(base_artifacts - base_missing, 0)
+        cand_generated = max(cand_artifacts - cand_missing, 0)
+        result["generated_only_verdict"] = _compare_fractions(
+            base_joint, base_generated, cand_joint, cand_generated
+        )
+    return result
 
 
 def compare_runs(baseline: dict[str, object], candidate: dict[str, object]) -> dict[str, object]:
@@ -466,36 +586,66 @@ def _generated_only_section(comparison: Mapping[str, Any]) -> list[str]:
     cand_den = _as_int(cand.get("denominator"))
     base_metrics = _mapping(base.get("metrics"))
     cand_metrics = _mapping(cand.get("metrics"))
+    warnings: list[str] = []
+    for label, run in (("baseline", base), ("candidate", cand)):
+        for warning in _string_list(run.get("warnings")):
+            warnings.append(f"{warning} ({label})")
 
-    def cell(metrics: Mapping[str, Any], key: str, denominator: int) -> tuple[str, float]:
+    def cell(
+        label: str, metrics: Mapping[str, Any], key: str, denominator: int
+    ) -> tuple[str, float | None]:
         metric = _mapping(metrics.get(key))
         count = _as_int(metric.get("count"))
+        if denominator == 0:
+            return "n/a (0 generated)", None
+        if count > denominator:
+            warnings.append(
+                f"{label} {key} count {count} exceeds generated-only denominator {denominator}"
+            )
+            return "n/a", None
         rate = _as_float(metric.get("rate"))
         return f"{count}/{denominator} ({rate:.4f})", rate
 
     rows: list[Sequence[str]] = []
     for key in GENERATED_ONLY_METRIC_KEYS:
-        base_cell, base_rate = cell(base_metrics, key, base_den)
-        cand_cell, cand_rate = cell(cand_metrics, key, cand_den)
-        rows.append(
-            (_cell_text(key), base_cell, cand_cell, _value_text(cand_rate - base_rate))
-        )
+        base_cell, base_rate = cell("baseline", base_metrics, key, base_den)
+        cand_cell, cand_rate = cell("candidate", cand_metrics, key, cand_den)
+        if base_rate is None or cand_rate is None:
+            rate_delta = "n/a"
+        else:
+            rate_delta = _value_text(round(cand_rate - base_rate, 4))
+        rows.append((_cell_text(key), base_cell, cand_cell, rate_delta))
     body = [
         f"denominators: baseline {base_den}, candidate {cand_den} (artifacts minus missing)",
         "",
     ]
+    for warning in warnings:
+        body.append(f"warning: {warning}")
+    if warnings:
+        body.append("")
     body.extend(_table(GENERATED_ONLY_TABLE_FIELDS, rows, range(1, 4)))
+
+    def target_cell(value: object, denominator: object) -> tuple[str, bool]:
+        if denominator is None:
+            return "n/a", False
+        if _as_int(denominator) == 0:
+            return "n/a (0 generated)", False
+        return _value_text(value), True
+
     target_lines: list[str] = []
     entries = sorted(
         _row_list(comparison.get("targets")), key=lambda entry: _text(entry.get("target"))
     )
     for entry in entries:
         name = _cell_text(_text(entry.get("target")))
-        metric = _mapping(_mapping(entry.get("metrics")).get("generated_only_joint_pass_rate"))
+        metrics = _mapping(entry.get("metrics"))
+        metric = _mapping(metrics.get("generated_only_joint_pass_rate"))
+        denominators = _mapping(metrics.get("generated_only_artifacts"))
+        base_text, base_ok = target_cell(metric.get("baseline"), denominators.get("baseline"))
+        cand_text, cand_ok = target_cell(metric.get("candidate"), denominators.get("candidate"))
+        delta_text = _value_text(metric.get("delta")) if base_ok and cand_ok else "n/a"
         target_lines.append(
-            f"- {name}: baseline {_value_text(metric.get('baseline'))}, "
-            f"candidate {_value_text(metric.get('candidate'))}, "
-            f"delta {_value_text(metric.get('delta'))}"
+            f"- {name}: baseline {base_text}, candidate {cand_text}, delta {delta_text}"
         )
     if target_lines:
         body.append("")
@@ -532,12 +682,21 @@ def _supply_chain_section(comparison: Mapping[str, Any]) -> list[str]:
 
 def _verdict_section(comparison: Mapping[str, Any]) -> list[str]:
     verdict = _mapping(comparison.get("verdict"))
-    line = (
-        f"verdict: {_text(verdict.get('verdict'), 'unchanged')} "
-        f"(compile_error_rate_delta {_value_text(verdict.get('compile_error_rate_delta'))}, "
-        f"joint_pass_rate_delta {_value_text(verdict.get('joint_pass_rate_delta'))})"
+    raw_verdict = _text(verdict.get("verdict"), "unchanged")
+    details = (
+        f"compile_error_rate_delta {_value_text(verdict.get('compile_error_rate_delta'))}, "
+        f"joint_pass_rate_delta {_value_text(verdict.get('joint_pass_rate_delta'))}"
     )
-    return _section("Verdict", [line])
+    generated_only = verdict.get("generated_only_verdict")
+    if generated_only is None:
+        return _section("Verdict", [f"verdict: {raw_verdict} ({details})"])
+    generated_text = _text(generated_only, "unchanged")
+    lines = [
+        f"verdict: {raw_verdict} (raw) / {generated_text} (generated-only) ({details})",
+        "headline: generated-only verdict (missing artifacts present; "
+        "raw verdict kept for backwards compatibility)",
+    ]
+    return _section("Verdict", lines)
 
 
 def render_comparison(comparison: dict[str, object]) -> str:
@@ -567,6 +726,13 @@ def _load_summary(path: Path) -> dict[str, Any] | None:
     return data
 
 
+def _checked_summary(summary: Mapping[str, Any], path: Path) -> None:
+    try:
+        summarize_summary(summary)
+    except CompareInputError as error:
+        raise CompareInputError(f"{path}: {error}") from error
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare two Phase 3 evaluation runs.")
     parser.add_argument("--baseline", type=Path, required=True)
@@ -581,7 +747,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if candidate is None:
         return 2
 
-    comparison = compare_runs(baseline, candidate)
+    try:
+        _checked_summary(baseline, args.baseline)
+        _checked_summary(candidate, args.candidate)
+        comparison = compare_runs(baseline, candidate)
+    except CompareInputError as error:
+        print(f"invalid summary: {error}", file=sys.stderr)
+        return 2
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(render_comparison(comparison), encoding="utf-8")
     print(f"wrote {args.output}")
