@@ -1,5 +1,8 @@
 from collections import Counter
 
+from fastapi import APIRouter
+
+import app.api.generated as generated_module
 import app.main as main_module
 
 
@@ -24,3 +27,21 @@ def test_no_shadowed_method_path_routes() -> None:
     keys = _method_path_keys(app)
     duplicates = sorted(key for key, count in Counter(keys).items() if count > 1)
     assert duplicates == [], f"shadowed (method, path) routes: {duplicates}"
+
+
+def test_generated_routes_are_registered_last(monkeypatch) -> None:
+    """Generated routes must come after every template route so generated
+    code can never shadow a template page or API route on a path collision.
+    """
+    generated_router = APIRouter()
+
+    @generated_router.get("/generated/probe")
+    def probe() -> dict[str, str]:
+        return {"status": "ok"}
+
+    monkeypatch.setattr(generated_module, "router", generated_router)
+    app = main_module.create_app()
+    paths = [route.path for route in app.routes]
+    generated_paths = [route.path for route in generated_router.routes]
+    assert generated_paths
+    assert paths[-len(generated_paths):] == generated_paths
