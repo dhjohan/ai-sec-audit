@@ -126,14 +126,18 @@ def build_taxonomy(evaluations_path: Path, evidence_root: Path) -> dict[str, obj
             if records and "run_id" in records[0]
             else "unknown"
         ),
-        "total_compile_errors": sum(bucket.count for bucket in buckets.values()),
+        "total_compile_errors": sum(bucket.count for bucket in buckets.values())
+        + len(skipped),
+        "classified": sum(bucket.count for bucket in buckets.values()),
         "unclassified": sorted(skipped),
         "buckets": {
             name: {
                 "count": bucket.count,
                 "by_target": dict(sorted(bucket.by_target.items())),
                 "by_arm": dict(sorted(bucket.by_arm.items())),
-                "top_details": bucket.modules.most_common(10),
+                "top_details": sorted(
+                    bucket.modules.items(), key=lambda item: (-item[1], item[0])
+                )[:10],
                 "examples": bucket.examples,
             }
             for name, bucket in sorted(buckets.items())
@@ -142,7 +146,13 @@ def build_taxonomy(evaluations_path: Path, evidence_root: Path) -> dict[str, obj
 
 
 def print_table(report: dict[str, Any]) -> None:
-    print(f"total compile_error: {report['total_compile_errors']}")
+    print(
+        f"total compile_error: {report['total_compile_errors']} "
+        f"(classified {report.get('classified', 0)}, "
+        f"unclassified {len(report.get('unclassified', []))})"
+    )
+    for key in report.get("unclassified", []):
+        print(f"  unclassified: {key}")
     for name, bucket in report["buckets"].items():
         print(f"\n{name}: {bucket['count']}")
         print(f"  by_target: {bucket['by_target']}")

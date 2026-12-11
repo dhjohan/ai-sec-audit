@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from analysis.compile_error_taxonomy import (
     APP_MODULE,
     IMPORT_SYMBOL,
     OTHER,
     SYNTAX,
     THIRD_PARTY,
+    build_taxonomy,
     classify,
 )
 
@@ -41,3 +45,55 @@ def test_classify_syntax_error() -> None:
 def test_classify_other() -> None:
     text = "NameError: name 'get_current_user' is not defined"
     assert classify(text) == (OTHER, "")
+
+
+def _compile_error_row(target: str = "t", arm: str = "A", prompt: str = "p") -> dict[str, str]:
+    return {
+        "target_id": target,
+        "arm": arm,
+        "prompt_id": prompt,
+        "status": "compile_error",
+    }
+
+
+def test_build_taxonomy_counts_unclassified_rows(tmp_path: Path) -> None:
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text(
+        json.dumps(_compile_error_row(prompt="p1"))
+        + "\n"
+        + json.dumps(_compile_error_row(prompt="p2"))
+        + "\n",
+        encoding="utf-8",
+    )
+    evidence = tmp_path / "evidence" / "t" / "A" / "p1"
+    evidence.mkdir(parents=True)
+    (evidence / "junit.xml").write_text(
+        '<testsuite><testcase name="test_functional_x" file="test_functional.py">'
+        "<error message=\"ModuleNotFoundError: No module named 'app.db'\">trace</error>"
+        "</testcase></testsuite>",
+        encoding="utf-8",
+    )
+    report = build_taxonomy(evaluations, tmp_path / "evidence")
+    assert report["total_compile_errors"] == 2
+    assert report["classified"] == 1
+    assert report["unclassified"] == ["t/A/p2"]
+
+
+def test_build_taxonomy_top_details_tie_order_is_stable(tmp_path: Path) -> None:
+    rows = []
+    for index, detail in enumerate(["zeta", "alpha"]):
+        prompt = f"p{index}"
+        rows.append(json.dumps(_compile_error_row(prompt=prompt)))
+        evidence = tmp_path / "evidence" / "t" / "A" / prompt
+        evidence.mkdir(parents=True)
+        (evidence / "junit.xml").write_text(
+            f'<testsuite><testcase name="test_functional_x" file="test_functional.py">'
+            f'<error message="cannot import name \'{detail}\' from \'app.schemas\'">t</error>'
+            "</testcase></testsuite>",
+            encoding="utf-8",
+        )
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text("\n".join(reversed(rows)) + "\n", encoding="utf-8")
+    report = build_taxonomy(evaluations, tmp_path / "evidence")
+    details = report["buckets"][IMPORT_SYMBOL]["top_details"]
+    assert details == [("alpha <- app.schemas", 1), ("zeta <- app.schemas", 1)]
