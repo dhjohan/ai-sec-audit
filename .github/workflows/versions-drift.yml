@@ -67,7 +67,7 @@ jobs:
           def normalized(version):
               parts = str(version).strip().split(".")
               parts[0] = parts[0].lstrip("vV")
-              return tuple(int(part) if part.isdigit() else part for part in parts)
+              return tuple(part.strip() for part in parts)
 
           mismatches = []
           for declared_name, lock_key in mapping.items():

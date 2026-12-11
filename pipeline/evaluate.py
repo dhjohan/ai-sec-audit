@@ -1232,13 +1232,14 @@ def run_pip_audit(
                     "description": str(vulnerability.get("description", ""))[:500],
                 }
             )
+    audit_status = STATUS_FAIL if findings else STATUS_PASS
     audit_summary = {
         "dependencies_audited": len(dependencies),
-        "status": STATUS_FAIL if findings else STATUS_PASS,
+        "status": audit_status,
         "exit_code": completed.returncode,
         "packages_with_vulnerabilities": len(findings),
     }
-    return findings, str(audit_summary["status"]), audit_summary
+    return findings, audit_status, audit_summary
 
 
 def stage_codeql(
