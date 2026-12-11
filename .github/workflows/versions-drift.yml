@@ -18,7 +18,9 @@ jobs:
       contents: read
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Verify tool_versions against docker/Dockerfile.eval
         run: |
@@ -62,6 +64,11 @@ jobs:
           else:
               print(f"image_digest recorded ({image_digest}): machine-local, not compared")
 
+          def normalized(version):
+              parts = str(version).strip().split(".")
+              parts[0] = parts[0].lstrip("vV")
+              return tuple(int(part) if part.isdigit() else part for part in parts)
+
           mismatches = []
           for declared_name, lock_key in mapping.items():
               if declared_name not in declared:
@@ -72,7 +79,7 @@ jobs:
                   mismatches.append(
                       f"{lock_key}: missing from tool_versions; docker/Dockerfile.eval declares {expected!r}"
                   )
-              elif expected not in str(actual):
+              elif normalized(expected) != normalized(actual):
                   mismatches.append(
                       f"{lock_key}: tool_versions has {actual!r}; docker/Dockerfile.eval declares {expected!r}"
                   )
