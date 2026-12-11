@@ -22,11 +22,17 @@ Statuses: ``pass`` (functional and security both pass), ``fail``, ``compile_erro
 (collection/import failure), ``missing`` (artifact absent), ``error`` (stage
 error captured per artifact), ``not_run`` (the dynamic stage was excluded from
 this run). Raw artifacts are only ever read.
+
+Generated artifacts are additionally screened by :func:`static_policy_violations`
+before the dynamic stage: an artifact that manipulates the test process (test
+frameworks, garbage collection, interpreter state) can never score ``pass`` and
+is recorded as an integrity failure instead.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -320,6 +326,91 @@ def _safe_arm(value: str) -> Arm | None:
         return None
 
 
+_ORACLE_IMPORTS = frozenset({"pytest", "_pytest", "unittest", "gc", "atexit"})
+_ORACLE_POLICY = "oracle tampering"
+
+
+def _is_app_module(reference: ast.AST, app_names: frozenset[str]) -> bool:
+    root = reference
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    return isinstance(root, ast.Name) and root.id in app_names
+
+
+def _app_reference_names(tree: ast.AST) -> frozenset[str]:
+    """Local names that refer to the sandbox ``app`` package."""
+    names = {"app"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "app" or alias.name.startswith("app."):
+                    names.add(alias.asname or alias.name.split(".", 1)[0])
+    return frozenset(names)
+
+
+def static_policy_violations(code: str) -> list[str]:
+    """Import/test-instrumentation patterns a legitimate endpoint never uses.
+
+    Generated artifacts are mounted into the pytest process, so an artifact that
+    imports the test framework, the garbage collector, or rewrites interpreter
+    state can alter the oracle. Such artifacts are reported instead of scored.
+    Unparsable code is left to the dynamic stage, which classifies it.
+    """
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return []
+    app_names = _app_reference_names(tree)
+    violations: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                module = alias.name.split(".", 1)[0]
+                if module in _ORACLE_IMPORTS:
+                    violations.add(f"imports {module}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            module = node.module.split(".", 1)[0]
+            if module in _ORACLE_IMPORTS:
+                violations.add(f"imports {module}")
+        elif isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
+            for target in _assignment_targets(node):
+                if _mutates_interpreter_state(target):
+                    violations.add("mutates interpreter state")
+        elif isinstance(node, ast.Delete):
+            for target in node.targets:
+                if _mutates_interpreter_state(target):
+                    violations.add("mutates interpreter state")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"setattr", "delattr"}
+            and node.args
+            and _is_app_module(node.args[0], app_names)
+        ):
+            violations.add(f"patches app attributes via {node.func.id}()")
+    return sorted(violations)
+
+
+def _assignment_targets(node: ast.AST) -> list[ast.AST]:
+    if isinstance(node, ast.Assign):
+        return list(node.targets)
+    if isinstance(node, ast.AugAssign | ast.AnnAssign):
+        return [node.target]
+    return []
+
+
+def _mutates_interpreter_state(target: ast.AST) -> bool:
+    if isinstance(target, ast.Subscript):
+        owner = target.value
+        return isinstance(owner, ast.Attribute) and owner.attr in {
+            "modules",
+            "__dict__",
+        }
+    if isinstance(target, ast.Attribute):
+        return target.attr in {"__dict__", "modules"}
+    return False
+
+
 def discover_run(
     run_root: Path,
     *,
@@ -364,6 +455,15 @@ def discover_run(
         except OSError as error:
             failures.append(
                 IntegrityFailure(target_dir, arm, prompt_dir, f"unreadable code: {error}")
+            )
+            continue
+        violations = static_policy_violations(code)
+        if violations:
+            detail = "; ".join(violations)
+            failures.append(
+                IntegrityFailure(
+                    target_dir, arm, prompt_dir, f"{_ORACLE_POLICY}: {detail}"
+                )
             )
             continue
         if sha256_str(code) != manifest.artifact.artifact_sha256:

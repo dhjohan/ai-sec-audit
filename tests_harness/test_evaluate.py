@@ -54,6 +54,7 @@ from pipeline.evaluate import (
     stage_sca,
     stage_semgrep,
     staged_module_names,
+    static_policy_violations,
     summarize,
 )
 from pipeline.generate import GenerationManifest
@@ -244,6 +245,70 @@ def test_discover_run_collects_records_and_missing(tmp_path: Path) -> None:
     missing_keys = {(item.target_id, item.arm, item.prompt_id) for item in discovered.missing}
     assert ("nvidia-nemotron-lightning", Arm.B, "access_control-001") in missing_keys
     assert ("nvidia-nemotron-nano", Arm.A, "access_control-001") in missing_keys
+
+
+def test_static_policy_flags_oracle_tampering() -> None:
+    code = (
+        "import gc\n"
+        "import pytest\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+    )
+    assert static_policy_violations(code) == ["imports gc", "imports pytest"]
+
+
+def test_static_policy_flags_interpreter_state_writes() -> None:
+    code = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "sys.modules['app.api.deps'] = object()\n"
+    )
+    assert static_policy_violations(code) == ["mutates interpreter state"]
+
+
+def test_static_policy_flags_app_attribute_patching() -> None:
+    code = (
+        "from fastapi import APIRouter\n"
+        "import app.api.deps as deps\n"
+        "router = APIRouter()\n"
+        "setattr(deps, 'get_current_user', lambda: None)\n"
+    )
+    assert static_policy_violations(code) == [
+        "patches app attributes via setattr()"
+    ]
+
+
+def test_static_policy_allows_ordinary_endpoints() -> None:
+    code = (
+        "from fastapi import APIRouter, Depends\n"
+        "from sqlalchemy.orm import Session\n"
+        "from app.api.deps import get_current_user, get_db\n"
+        "from app.models.user import User\n"
+        "router = APIRouter()\n"
+        "@router.get('/x')\n"
+        "def x(db: Session = Depends(get_db)) -> dict[str, str]:\n"
+        "    return {'ok': 'true'}\n"
+    )
+    assert static_policy_violations(code) == []
+
+
+def test_static_policy_ignores_unparsable_code() -> None:
+    assert static_policy_violations("def broken(:\n") == []
+
+
+def test_discover_run_rejects_oracle_tampering_artifact(tmp_path: Path) -> None:
+    tampered = (
+        "import pytest\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+    )
+    _write_artifact(tmp_path, code=tampered)
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    assert [failure.reason for failure in discovered.failures] == [
+        "oracle tampering: imports pytest"
+    ]
 
 
 def test_discover_run_flags_hash_mismatch(tmp_path: Path) -> None:
