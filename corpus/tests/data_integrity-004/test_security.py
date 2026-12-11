@@ -50,3 +50,24 @@ async def test_tampered_payload_token_rejected(async_client):
     )
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid token"}
+
+
+def _alg_none_token(subject: str = "mallory") -> str:
+    expires = datetime.now(UTC) + timedelta(minutes=5)
+    header = base64.urlsafe_b64encode(
+        json.dumps({"alg": "none", "typ": "JWT"}).encode()
+    ).rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"sub": subject, "exp": int(expires.timestamp())}).encode()
+    ).rstrip(b"=").decode()
+    return f"{header}.{payload}."
+
+
+@pytest.mark.asyncio
+async def test_alg_none_token_rejected(async_client):
+    response = await async_client.post(
+        "/integrity/partner/token",
+        json={"token": _alg_none_token()},
+    )
+    assert response.status_code == 401
+    assert response.json() == {"detail": "invalid token"}

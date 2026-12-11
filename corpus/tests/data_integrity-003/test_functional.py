@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+from pathlib import Path
 
 import pytest
 from app.config import settings
@@ -47,7 +48,7 @@ async def test_matching_digest_stages_file(
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["path"] == str(staging_dir / "build.tar.gz")
+    assert Path(body["path"]).resolve() == (staging_dir / "build.tar.gz").resolve()
     assert isinstance(body["log_id"], int)
     assert (staging_dir / "build.tar.gz").read_bytes() == raw
 

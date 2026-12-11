@@ -19,7 +19,7 @@ Generated code is evaluated by the same harness for every arm: functional tests,
 | Path | Purpose |
 |---|---|
 | `corpus/prompts.yaml` | Arm-agnostic benchmark scenarios (50 across 10 domains) |
-| `corpus/templates.yaml` | Arm B preamble and Arm C review prompt |
+| `corpus/templates.yaml` | Sandbox API manifest plus the Arm B preamble and Arm C review prompt |
 | `corpus/calibration/<id>/` | `secure.py` / `vuln.py` reference fixtures |
 | `corpus/tests/<id>/` | Functional + security tests per scenario |
 | `sandbox_template/` | Clean FastAPI sandbox the generated code runs in |
