@@ -381,12 +381,24 @@ def discover_run(
                 manifest=manifest,
             )
         )
+    recorded = {(record.target_id, record.arm.value, record.prompt_id) for record in records}
+    rejected = {(item.target_id, item.arm.value, item.prompt_id) for item in failures}
     for target_id in expected_targets or ():
         for arm in Arm:
             for prompt_id in expected_prompts or ():
-                if not (run_root / target_id / arm.value / prompt_id).is_dir():
+                key = (target_id, arm.value, prompt_id)
+                if key in recorded or key in rejected:
+                    continue
+                directory = run_root / target_id / arm.value / prompt_id
+                if not directory.is_dir():
                     missing.append(
                         IntegrityFailure(target_id, arm, prompt_id, "artifact directory absent")
+                    )
+                else:
+                    missing.append(
+                        IntegrityFailure(
+                            target_id, arm, prompt_id, "artifact directory has no manifest"
+                        )
                     )
     return DiscoveredRun(records=records, failures=failures, missing=missing)
 
