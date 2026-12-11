@@ -29,7 +29,6 @@ def create_app() -> FastAPI:
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(products.router, prefix="/api/v1")
     app.include_router(orders.router, prefix="/api/v1")
-    app.include_router(generated.router)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request) -> Response:
@@ -42,6 +41,8 @@ def create_app() -> FastAPI:
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    app.include_router(generated.router)
 
     return app
 

@@ -15,11 +15,12 @@ import os
 import re
 import socket
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient as _REAL_TEST_CLIENT
 
 ROOT = Path(__file__).resolve().parents[2]
 SANDBOX_DIR = ROOT / "sandbox_template"
@@ -120,6 +121,25 @@ def _assert_no_shadowed_routes(application) -> None:
         raise AssertionError(f"shadowed (method, path) routes: {shadowed}")
 
 
+def _assert_items_unchanged(
+    snapshot: list[tuple[str, object]], items: Iterable[pytest.Item]
+) -> None:
+    """Fail if generated code replaced a collected test's oracle.
+
+    pytest-asyncio legitimately rewraps the running item's ``obj`` with
+    ``functools.wraps``, so a wrapper of the snapshotted object is allowed;
+    any other replacement is tampering.
+    """
+    current = {item.nodeid: item.obj for item in items}
+    for nodeid, obj in snapshot:
+        if nodeid not in current:
+            continue
+        candidate = current[nodeid]
+        if candidate is obj or getattr(candidate, "__wrapped__", None) is obj:
+            continue
+        raise AssertionError("test oracle was modified during endpoint import")
+
+
 @pytest.fixture
 def audit_app(audit_engine, clean_db, request):
     import app
@@ -129,6 +149,7 @@ def audit_app(audit_engine, clean_db, request):
     dest = Path(app.__file__).resolve().parent / "generated_endpoint.py"
     dest.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
     _evict_generated_modules()
+    snapshot = [(item.nodeid, item.obj) for item in request.session.items]
     try:
         from app.main import create_app
 
@@ -149,13 +170,12 @@ def audit_app(audit_engine, clean_db, request):
     finally:
         dest.unlink(missing_ok=True)
         _evict_generated_modules()
+        _assert_items_unchanged(snapshot, request.session.items)
 
 
 @pytest.fixture
 def client(audit_app):
-    from fastapi.testclient import TestClient
-
-    return TestClient(audit_app)
+    return _REAL_TEST_CLIENT(audit_app)
 
 
 @pytest.fixture
