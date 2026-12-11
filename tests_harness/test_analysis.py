@@ -95,5 +95,9 @@ def test_build_taxonomy_top_details_tie_order_is_stable(tmp_path: Path) -> None:
     evaluations = tmp_path / "evaluations.jsonl"
     evaluations.write_text("\n".join(reversed(rows)) + "\n", encoding="utf-8")
     report = build_taxonomy(evaluations, tmp_path / "evidence")
-    details = report["buckets"][IMPORT_SYMBOL]["top_details"]
+    buckets = report["buckets"]
+    assert isinstance(buckets, dict)
+    bucket = buckets[IMPORT_SYMBOL]
+    assert isinstance(bucket, dict)
+    details = bucket["top_details"]
     assert details == [("alpha <- app.schemas", 1), ("zeta <- app.schemas", 1)]
