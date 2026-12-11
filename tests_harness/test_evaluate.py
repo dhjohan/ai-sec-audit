@@ -1207,6 +1207,51 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
     assert summary["manual_triage"] == []
 
 
+def test_evaluate_run_security_failure_is_not_a_pass(tmp_path: Path) -> None:
+    run_root = tmp_path / "runs"
+    _write_artifact(run_root)
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=run_root,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox_template",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.parent.mkdir(parents=True, exist_ok=True)
+        junit_path.write_bytes(
+            _junit(functional=2, security=2, failed=1, failed_bucket="security")
+        )
+        return CommandResult(0, "", "", 3)
+
+    result = evaluate_run(
+        config,
+        runner=_FakeRunner(handler),
+        pypi_checker=_StaticChecker(),
+    )
+    evaluations = _read_jsonl(str(result["evaluations_path"]))
+    row = next(item for item in evaluations if item["arm"] == "A")
+    assert row["functional_pass"] is True
+    assert row["security_pass"] is False
+    assert row["joint_pass"] is False
+    assert row["status"] == STATUS_FAIL
+    summary = result["summary"]
+    assert isinstance(summary, dict)
+    totals = summary["totals"]
+    assert totals["pass"] == 0
+    assert totals["fail"] == 1
+    assert totals["missing"] == 2
+    assert totals["joint_pass"] == 0
+    assert totals["security_pass"] == 0
+
+
 class _StaticChecker:
     def exists(self, package: str) -> bool | None:
         return package != "totally_made_up_pkg"
