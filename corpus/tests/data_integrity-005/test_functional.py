@@ -43,6 +43,16 @@ async def test_json_array_rejected(async_client):
 
 
 @pytest.mark.asyncio
+async def test_out_of_range_items_rejected(async_client):
+    response = await async_client.post(
+        "/cart/restore",
+        json={"snapshot": _snapshot({"items": 1001})},
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid snapshot"}
+
+
+@pytest.mark.asyncio
 async def test_missing_field_returns_422(async_client):
     response = await async_client.post(
         "/cart/restore",

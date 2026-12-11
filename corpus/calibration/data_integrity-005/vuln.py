@@ -33,7 +33,13 @@ def restore_cart(payload: SnapshotRequest) -> dict[str, object]:
                 status_code=status.HTTP_400_BAD_REQUEST, detail="invalid snapshot"
             ) from None
     items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(data, dict) or isinstance(items, bool) or not isinstance(items, int):
+    if (
+        not isinstance(data, dict)
+        or isinstance(items, bool)
+        or not isinstance(items, int)
+        or items < 0
+        or items > 1000
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="invalid snapshot"
         )
