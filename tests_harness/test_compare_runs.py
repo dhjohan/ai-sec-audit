@@ -7,7 +7,13 @@ from typing import Any, cast
 
 import pytest
 
-from analysis.compare_runs import compare_runs, main, render_comparison, summarize_summary
+from analysis.compare_runs import (
+    CompareInputError,
+    compare_runs,
+    main,
+    render_comparison,
+    summarize_summary,
+)
 
 
 def _baseline() -> dict[str, Any]:
@@ -641,7 +647,7 @@ def test_generated_only_per_target_uses_missing_artifacts_and_arm_sums() -> None
     }
 
 
-def test_generated_only_per_target_falls_back_to_artifact_count() -> None:
+def test_generated_only_per_target_omits_rates_when_attribution_unavailable() -> None:
     baseline = _generated_only_summary(
         "b",
         {"artifacts": 4, "missing": 1},
@@ -658,12 +664,163 @@ def test_generated_only_per_target_falls_back_to_artifact_count() -> None:
         },
     )
 
-    targets = _targets(compare_runs(baseline, baseline))
+    comparison = compare_runs(baseline, baseline)
+    targets = _targets(comparison)
 
     metrics = targets[0]["metrics"]
+    assert metrics["generated_only_artifacts"]["baseline"] is None
+    assert metrics["generated_only_functional_pass_rate"]["baseline"] is None
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] is None
+    assert (
+        "warning: per-target missing attribution unavailable; "
+        "generated-only rates omitted (baseline)"
+    ) in render_comparison(comparison)
+
+
+def test_generated_only_per_target_warns_when_missing_list_empty() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 1},
+        by_target={"t1": {"artifacts": 4, "joint_pass": 2}},
+        missing_artifacts=[],
+    )
+
+    comparison = compare_runs(baseline, baseline)
+    metrics = _targets(comparison)[0]["metrics"]
+
     assert metrics["generated_only_artifacts"]["baseline"] == 4
-    assert metrics["generated_only_functional_pass_rate"]["baseline"] == 0.25
-    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 0.25
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 0.5
+    assert (
+        "warning: attributed missing 0 != totals.missing 1 (baseline)"
+        in render_comparison(comparison)
+    )
+
+
+def test_generated_only_per_target_warns_when_missing_attribution_partial() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 2},
+        by_target={"t1": {"artifacts": 4, "joint_pass": 2}},
+        missing_artifacts=[{"target_id": "t1", "arm": "A", "prompt_id": "p1"}],
+    )
+
+    comparison = compare_runs(baseline, baseline)
+    metrics = _targets(comparison)[0]["metrics"]
+
+    assert metrics["generated_only_artifacts"]["baseline"] == 3
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 0.6667
+    assert (
+        "warning: attributed missing 1 != totals.missing 2 (baseline)"
+        in render_comparison(comparison)
+    )
+
+
+def test_generated_only_per_target_deduplicates_missing_entries() -> None:
+    duplicate = {"target_id": "t1", "arm": "A", "prompt_id": "p1"}
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 2},
+        by_target={"t1": {"artifacts": 4, "joint_pass": 2}},
+        missing_artifacts=[
+            duplicate,
+            dict(duplicate),
+            {"target_id": "t1", "arm": "B", "prompt_id": "p2"},
+        ],
+    )
+
+    comparison = compare_runs(baseline, baseline)
+    metrics = _targets(comparison)[0]["metrics"]
+
+    assert metrics["generated_only_artifacts"]["baseline"] == 2
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] == 1.0
+    assert "attributed missing" not in render_comparison(comparison)
+
+
+def test_generated_only_per_target_count_exceeding_denominator_is_na() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 4, "missing": 1},
+        by_target={"t1": {"artifacts": 4, "joint_pass": 4}},
+        missing_artifacts=[{"target_id": "t1", "arm": "A", "prompt_id": "p1"}],
+    )
+
+    comparison = compare_runs(baseline, baseline)
+    metrics = _targets(comparison)[0]["metrics"]
+
+    assert metrics["generated_only_artifacts"]["baseline"] == 3
+    assert metrics["generated_only_joint_pass_rate"]["baseline"] is None
+    text = render_comparison(comparison)
+    assert (
+        "warning: t1: joint_pass count 4 exceeds generated-only denominator 3 (baseline)" in text
+    )
+    assert "- t1: baseline n/a, candidate n/a, delta n/a" in text
+
+
+def test_render_generated_only_zero_denominator_is_na() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 2, "missing": 2, "pass": 1, "joint_pass": 1},
+    )
+
+    text = render_comparison(compare_runs(baseline, baseline))
+
+    assert "| pass | n/a (0 generated) | n/a (0 generated) | n/a |" in text
+    assert "1/0" not in text
+
+
+def test_render_generated_only_count_exceeding_denominator_is_na() -> None:
+    baseline = _generated_only_summary(
+        "b",
+        {"artifacts": 8, "missing": 2, "pass": 7},
+    )
+
+    text = render_comparison(compare_runs(baseline, baseline))
+
+    assert "warning: baseline pass count 7 exceeds generated-only denominator 6" in text
+    assert "| pass | n/a | n/a | n/a |" in text
+    assert "7/6" not in text
+
+
+def test_verdict_near_tie_compares_exact_fractions() -> None:
+    baseline = _generated_only_summary("b", {"artifacts": 100000, "joint_pass": 33336})
+    candidate = _generated_only_summary("c", {"artifacts": 100000, "joint_pass": 33338})
+
+    verdict = _verdict(compare_runs(baseline, candidate))
+
+    assert verdict["verdict"] == "improved"
+    assert verdict["joint_pass_rate_delta"] == 0.0
+    assert "generated_only_verdict" not in verdict
+
+
+def test_verdict_reports_raw_and_generated_only_when_missing() -> None:
+    baseline = _generated_only_summary("b", {"artifacts": 10, "missing": 0, "joint_pass": 5})
+    candidate = _generated_only_summary("c", {"artifacts": 10, "missing": 5, "joint_pass": 4})
+
+    comparison = compare_runs(baseline, candidate)
+    verdict = _verdict(comparison)
+
+    assert verdict["verdict"] == "regressed"
+    assert verdict["generated_only_verdict"] == "improved"
+    text = render_comparison(comparison)
+    assert "verdict: regressed (raw) / improved (generated-only)" in text
+    assert "headline: generated-only verdict" in text
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {"totals": {"artifacts": "many"}},
+        {"totals": {"pass": "lots"}},
+        {"totals": {"artifacts": float("nan")}},
+        {"totals": {"artifacts": float("inf")}},
+        {"by_target": []},
+        {"by_target": {"t1": []}},
+        {"by_target": {"t1": {"artifacts": 1, "by_arm": []}}},
+    ],
+)
+def test_corrupt_summary_values_raise(summary: dict[str, Any]) -> None:
+    with pytest.raises(CompareInputError):
+        summarize_summary(summary)
 
 
 def test_generated_only_per_target_null_rates_when_counts_unavailable() -> None:
@@ -846,6 +1003,41 @@ def test_cli_malformed_json_exits_2(tmp_path: Path) -> None:
 
     assert code == 2
     assert not output.exists()
+
+
+def test_cli_corrupt_value_exits_2_naming_file_and_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "comparison.md"
+    baseline = _write({"totals": {"artifacts": "many"}}, tmp_path / "baseline.json")
+    candidate = _write(_candidate(), tmp_path / "candidate.json")
+
+    code = main(
+        ["--baseline", str(baseline), "--candidate", str(candidate), "--output", str(output)]
+    )
+
+    assert code == 2
+    assert not output.exists()
+    error = capsys.readouterr().err
+    assert "baseline.json" in error
+    assert "totals.artifacts" in error
+
+
+def test_cli_nan_value_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    output = tmp_path / "comparison.md"
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text('{"totals": {"artifacts": NaN}}', encoding="utf-8")
+    candidate = _write(_candidate(), tmp_path / "candidate.json")
+
+    code = main(
+        ["--baseline", str(baseline), "--candidate", str(candidate), "--output", str(output)]
+    )
+
+    assert code == 2
+    assert not output.exists()
+    error = capsys.readouterr().err
+    assert "baseline.json" in error
+    assert "totals.artifacts" in error
 
 
 def test_cli_writes_comparison(tmp_path: Path) -> None:
