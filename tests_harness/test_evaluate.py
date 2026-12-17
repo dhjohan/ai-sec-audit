@@ -46,6 +46,7 @@ from pipeline.evaluate import (
     parse_stages,
     pip_audit_command,
     pytest_command,
+    read_json,
     requirements_lock_packages,
     run_pip_audit,
     sanitized_child_env,
@@ -1370,6 +1371,69 @@ def test_normalize_sarif_same_bucket_keeps_most_severe() -> None:
     assert len(findings) == 1
     assert findings[0].severity.value == "medium"
     assert findings[0].line_start == 15
+
+
+def test_read_json_decodes_non_utf8_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "sarif.json"
+    payload = json.dumps({"detail": "Don\u2019t use this"}, ensure_ascii=False)
+    path.write_bytes(payload.encode("cp1252"))
+    loaded = read_json(path)
+    assert loaded is not None
+    assert loaded["detail"].startswith("Don")
+
+
+def test_non_utf8_sarif_still_produces_findings(tmp_path: Path) -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {
+                                    "tags": ["external/cwe/cwe-089"],
+                                    "severity": "ERROR",
+                                },
+                                "defaultConfiguration": {"level": "error"},
+                            }
+                        ]
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "rule-a",
+                        "message": {
+                            "text": "Don\u2019t use the default cookie name"
+                        },
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "generated.py"},
+                                    "region": {"startLine": 4},
+                                }
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    path = tmp_path / "semgrep.sarif"
+    path.write_bytes(json.dumps(sarif, ensure_ascii=False).encode("cp1252"))
+    loaded = read_json(path)
+    assert loaded is not None
+    findings, unmapped, raw_count = normalize_sarif(
+        loaded,
+        file_path_hint="hint.py",
+        taxonomy=TAXONOMY,
+        fallback_category=FALLBACK,
+    )
+    assert raw_count == 1
+    assert unmapped == []
+    assert len(findings) == 1
+    assert findings[0].cwe_id == "CWE-89"
+    assert findings[0].severity.value == "high"
 
 
 def test_dedupe_findings_collapses_exact_duplicates() -> None:

@@ -1121,8 +1121,12 @@ def normalize_sarif(
 
 def read_json(path: Path) -> dict[str, Any] | None:
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        loaded = json.loads(text)
+    except json.JSONDecodeError:
         return None
     return loaded if isinstance(loaded, dict) else None
 
