@@ -2471,6 +2471,38 @@ def test_evaluate_run_keeps_status_pass_when_dynamic_ran(tmp_path: Path) -> None
     assert evaluations[0]["status"] == STATUS_PASS
 
 
+def test_evaluate_run_clears_stale_evidence(tmp_path: Path) -> None:
+    run_root = tmp_path / "runs"
+    _write_artifact(run_root)
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=run_root,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox_template",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("semgrep",),
+        summary_path=tmp_path / "summary.json",
+    )
+    stale = config.output_root / "evidence" / "stale-target" / "A" / "stale-prompt"
+    stale.mkdir(parents=True)
+    (stale / "junit.xml").write_text("<testsuite/>", encoding="utf-8")
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output = next(part for part in argv if part.startswith("--output="))
+        Path(output.split("=", 1)[1]).write_text(
+            json.dumps({"runs": []}), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 3)
+
+    evaluate_run(config, runner=_FakeRunner(handler), pypi_checker=_StaticChecker())
+    assert not (config.output_root / "evidence" / "stale-target").exists()
+    assert (
+        config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A"
+    ).is_dir()
+
+
 def test_run_pip_audit_pins_installed_distributions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

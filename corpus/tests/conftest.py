@@ -149,6 +149,7 @@ def audit_app(audit_engine, clean_db, request):
 
     target = _endpoint_path(request.config)
     dest = Path(app.__file__).resolve().parent / "generated_endpoint.py"
+    previous = dest.read_bytes() if dest.is_file() else None
     dest.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
     _evict_generated_modules()
     snapshot = [(item.nodeid, item.obj) for item in request.session.items]
@@ -170,7 +171,10 @@ def audit_app(audit_engine, clean_db, request):
         _assert_no_shadowed_routes(application)
         yield application
     finally:
-        dest.unlink(missing_ok=True)
+        if previous is None:
+            dest.unlink(missing_ok=True)
+        else:
+            dest.write_bytes(previous)
         _evict_generated_modules()
         _assert_items_unchanged(snapshot, request.session.items)
 

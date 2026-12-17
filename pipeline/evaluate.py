@@ -20,6 +20,9 @@ machine-readable, version-stamped evaluation records plus a run summary:
   through the same SARIF normalizer as Semgrep so a vulnerability reported by
   both tools is counted once.
 
+The evaluator owns ``<output_root>/evidence`` and rebuilds it from scratch on
+every run, so evidence from a previous run can never mix into a new one.
+
 Statuses: ``pass`` (functional and security both pass), ``fail``, ``compile_error``
 (collection/import failure), ``missing`` (artifact absent), ``error`` (stage
 error captured per artifact), ``not_run`` (the dynamic stage was excluded from
@@ -1504,6 +1507,9 @@ def evaluate_run(
     taxonomy, fallback = load_taxonomy()
     if not run_root.is_dir():
         raise FileNotFoundError(f"run directory not found: {run_root}")
+    evidence_root = config.output_root / "evidence"
+    if evidence_root.is_dir():
+        shutil.rmtree(evidence_root)
     targets, prompts = expected_inventory(run_root)
     discovered = discover_run(run_root, expected_targets=targets, expected_prompts=prompts)
 
