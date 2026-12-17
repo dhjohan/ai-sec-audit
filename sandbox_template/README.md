@@ -31,4 +31,8 @@ uvicorn app.main:app --reload
 pytest
 ```
 
+The app fails closed without a `SECRET_KEY`: copy `.env.example` to `.env`
+and set a unique value (or export `SECRET_KEY`) before running the app or
+the test suite.
+
 `docker compose up --build` runs the same app on port 8000.

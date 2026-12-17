@@ -27,6 +27,8 @@ SANDBOX_DIR = ROOT / "sandbox_template"
 if str(SANDBOX_DIR) not in sys.path:
     sys.path.insert(0, str(SANDBOX_DIR))
 
+os.environ.setdefault("SECRET_KEY", "corpus-test-secret-key")
+
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _REAL_SOCKET_CONNECT = socket.socket.connect
 
