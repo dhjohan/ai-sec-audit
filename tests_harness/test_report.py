@@ -429,6 +429,13 @@ def test_evidence_section_only_when_provided() -> None:
     assert "evidence-backed artifacts: 2" in present
 
 
+def test_scan_evidence_excludes_codeql_batch_dirs(tmp_path: Path) -> None:
+    (tmp_path / "alpha-target" / "A" / "p-1").mkdir(parents=True)
+    (tmp_path / "alpha-target" / "A" / "codeql").mkdir(parents=True)
+    (tmp_path / "beta-target" / "B" / "p-2").mkdir(parents=True)
+    assert scan_evidence(tmp_path) == ["alpha-target/A/p-1", "beta-target/B/p-2"]
+
+
 def test_scan_evidence_reads_sorted_target_arm_prompt_keys(tmp_path: Path) -> None:
     for key in ("t1/B/p-1", "t1/A/p-2", "t1/A/p-1"):
         (tmp_path / key).mkdir(parents=True)

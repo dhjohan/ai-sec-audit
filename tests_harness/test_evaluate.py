@@ -60,7 +60,15 @@ from pipeline.evaluate import (
     summarize,
 )
 from pipeline.generate import GenerationManifest
-from pipeline.schemas import Arm, ArtifactEvaluation, PromptSpec, sha256_str
+from pipeline.schemas import (
+    Arm,
+    ArtifactEvaluation,
+    NormalizedFinding,
+    OWASPTop10_2025,
+    PromptSpec,
+    Severity,
+    sha256_str,
+)
 
 RUN_ID = uuid.UUID("036340a9-1d07-43a8-bd28-c2d5650b90e7")
 CODE = "from fastapi import APIRouter\n\nrouter = APIRouter()\n"
@@ -919,6 +927,44 @@ def test_normalize_sarif_canonical_file_path_overrides_uri() -> None:
     )
 
 
+def _sarif_result(rule_id: str, line: int, level: str | None = None) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "ruleId": rule_id,
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": "generated.py"},
+                    "region": {"startLine": line},
+                }
+            }
+        ],
+        "message": {"text": f"{rule_id} at {line}"},
+    }
+    if level is not None:
+        result["level"] = level
+    return result
+
+
+def _finding(
+    *,
+    rule_id: str = "rule-a",
+    file_path: str = "generated.py",
+    line_start: int = 10,
+    severity: Severity = Severity.HIGH,
+    message: str = "m",
+) -> NormalizedFinding:
+    return NormalizedFinding(
+        rule_id=rule_id,
+        owasp_category=OWASPTop10_2025(FALLBACK),
+        severity=severity,
+        file_path=file_path,
+        line_start=line_start,
+        line_end=line_start,
+        message=message,
+        cwe_id="CWE-89",
+    )
+
+
 def _semgrep_sarif() -> dict[str, object]:
     return {
         "runs": [
@@ -1050,6 +1096,157 @@ def test_normalize_sarif_reads_codeql_tags() -> None:
     )
     assert findings[0].cwe_id == "CWE-89"
     assert findings[0].severity.value == "critical"
+
+
+def test_normalize_sarif_uses_default_configuration_level() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-error",
+                                "properties": {"cwe": ["CWE-89"]},
+                                "defaultConfiguration": {"level": "error"},
+                            },
+                            {
+                                "id": "rule-warning",
+                                "properties": {"cwe": ["CWE-79"]},
+                                "defaultConfiguration": {"level": "warning"},
+                            },
+                            {
+                                "id": "rule-bare",
+                                "properties": {"cwe": ["CWE-200"]},
+                            },
+                        ]
+                    }
+                },
+                "results": [
+                    _sarif_result("rule-error", 3),
+                    _sarif_result("rule-warning", 4),
+                    _sarif_result("rule-bare", 5),
+                ],
+            }
+        ]
+    }
+    findings, _, _ = normalize_sarif(
+        sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
+    )
+    severities = {finding.rule_id: finding.severity.value for finding in findings}
+    assert severities == {
+        "rule-error": "high",
+        "rule-warning": "medium",
+        "rule-bare": "medium",
+    }
+
+
+def test_normalize_sarif_explicit_severity_wins_over_levels() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {
+                                    "cwe": ["CWE-89"],
+                                    "severity": "low",
+                                },
+                                "defaultConfiguration": {"level": "error"},
+                            }
+                        ]
+                    }
+                },
+                "results": [_sarif_result("rule-a", 7, level="error")],
+            }
+        ]
+    }
+    findings, _, _ = normalize_sarif(
+        sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
+    )
+    assert findings[0].severity.value == "low"
+
+
+def test_normalize_sarif_same_bucket_dedupes_to_one() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {"cwe": ["CWE-89"]},
+                            }
+                        ]
+                    }
+                },
+                "results": [
+                    _sarif_result("rule-a", 10),
+                    _sarif_result("rule-a", 15),
+                ],
+            }
+        ]
+    }
+    findings, unmapped, raw_count = normalize_sarif(
+        sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
+    )
+    assert raw_count == 2
+    assert unmapped == []
+    assert len(findings) == 1
+    assert findings[0].line_start == 10
+
+
+def test_normalize_sarif_same_bucket_keeps_most_severe() -> None:
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "rules": [
+                            {
+                                "id": "rule-a",
+                                "properties": {"cwe": ["CWE-89"]},
+                                "defaultConfiguration": {"level": "warning"},
+                            }
+                        ]
+                    }
+                },
+                "results": [
+                    _sarif_result("rule-a", 10, level="note"),
+                    _sarif_result("rule-a", 15),
+                ],
+            }
+        ]
+    }
+    findings, unmapped, raw_count = normalize_sarif(
+        sarif, file_path_hint="hint.py", taxonomy=TAXONOMY, fallback_category=FALLBACK
+    )
+    assert raw_count == 2
+    assert unmapped == []
+    assert len(findings) == 1
+    assert findings[0].severity.value == "medium"
+    assert findings[0].line_start == 15
+
+
+def test_dedupe_findings_collapses_exact_duplicates() -> None:
+    finding = _finding()
+    assert dedupe_findings([finding, finding.model_copy()]) == [finding]
+
+
+def test_dedupe_findings_keeps_same_location_different_severity() -> None:
+    high = _finding(severity=Severity.HIGH)
+    low = _finding(severity=Severity.LOW)
+    assert dedupe_findings([low, high]) == [low, high]
+
+
+def test_dedupe_findings_orders_deterministically() -> None:
+    late = _finding(rule_id="rule-b", line_start=5)
+    other = _finding(rule_id="rule-a", line_start=9)
+    early = _finding(rule_id="rule-a", line_start=2)
+    assert dedupe_findings([late, other, early]) == [early, other, late]
 
 
 def test_command_builders(tmp_path: Path) -> None:

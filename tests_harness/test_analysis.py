@@ -79,6 +79,25 @@ def test_build_taxonomy_counts_unclassified_rows(tmp_path: Path) -> None:
     assert report["unclassified"] == ["t/A/p2"]
 
 
+def test_build_taxonomy_run_id_from_summary(tmp_path: Path) -> None:
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text(json.dumps(_compile_error_row()) + "\n", encoding="utf-8")
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps({"run_id": "run-alpha"}), encoding="utf-8")
+    report = build_taxonomy(evaluations, tmp_path / "evidence", summary_path=summary)
+    assert report["run_id"] == "run-alpha"
+
+
+def test_build_taxonomy_run_id_unknown_without_usable_summary(tmp_path: Path) -> None:
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text(json.dumps(_compile_error_row()) + "\n", encoding="utf-8")
+    assert build_taxonomy(evaluations, tmp_path / "evidence")["run_id"] == "unknown"
+    broken = tmp_path / "broken.json"
+    broken.write_text("{ not json", encoding="utf-8")
+    report = build_taxonomy(evaluations, tmp_path / "evidence", summary_path=broken)
+    assert report["run_id"] == "unknown"
+
+
 def test_build_taxonomy_top_details_tie_order_is_stable(tmp_path: Path) -> None:
     rows = []
     for index, detail in enumerate(["zeta", "alpha"]):

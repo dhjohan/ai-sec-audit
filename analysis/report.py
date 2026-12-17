@@ -452,10 +452,14 @@ def load_evaluations(path: Path) -> list[dict[str, Any]]:
 
 
 def scan_evidence(root: Path) -> list[str]:
-    """Sorted ``target/arm/prompt`` keys of the evidence directories under root."""
+    """Sorted ``target/arm/prompt`` keys of the evidence directories under root.
+
+    The CodeQL batch directory (``target/arm/codeql``) holds one SARIF for the
+    whole batch rather than one artifact, so it is excluded from the count.
+    """
     keys: set[str] = set()
     for entry in root.glob("*/*/*"):
-        if entry.is_dir():
+        if entry.is_dir() and entry.name != "codeql":
             keys.add("/".join(entry.relative_to(root).parts))
     return sorted(keys)
 

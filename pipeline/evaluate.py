@@ -894,6 +894,23 @@ def _sarif_rule_properties(sarif: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return properties
 
 
+def _sarif_rule_levels(sarif: dict[str, Any]) -> dict[str, str]:
+    """SARIF ``defaultConfiguration.level`` per rule id (Semgrep metadata)."""
+    levels: dict[str, str] = {}
+    for run in _dict_items(sarif.get("runs")):
+        tool = run.get("tool")
+        driver = tool.get("driver", {}) if isinstance(tool, dict) else {}
+        for rule in _dict_items(driver.get("rules")):
+            rule_id = rule.get("id")
+            default_configuration = rule.get("defaultConfiguration")
+            if not isinstance(default_configuration, dict):
+                continue
+            level = default_configuration.get("level")
+            if isinstance(rule_id, str) and isinstance(level, str):
+                levels[rule_id] = level
+    return levels
+
+
 def _dict_items(value: object) -> list[dict[str, Any]]:
     """The dict members of ``value`` (malformed SARIF records are skipped)."""
     if not isinstance(value, list):
@@ -921,7 +938,23 @@ def _line_bucket(line: int, size: int = 10) -> int:
     return line // size
 
 
-def _severity_from_properties(properties: dict[str, Any]) -> Severity:
+_SEVERITY_LEVELS = {
+    "none": Severity.INFO,
+    "note": Severity.INFO,
+    "warning": Severity.MEDIUM,
+    "error": Severity.HIGH,
+}
+
+_SEVERITY_RANK: dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+    Severity.INFO: 4,
+}
+
+
+def _severity_from_properties(properties: dict[str, Any], level: object = None) -> Severity:
     severity = properties.get("severity")
     if isinstance(severity, str):
         mapping = {
@@ -943,7 +976,16 @@ def _severity_from_properties(properties: dict[str, Any]) -> Severity:
             return Severity.MEDIUM
     if isinstance(score, int | float):
         return _severity_from_score(float(score))
+    from_level = _severity_from_level(level)
+    if from_level is not None:
+        return from_level
     return Severity.MEDIUM
+
+
+def _severity_from_level(level: object) -> Severity | None:
+    if isinstance(level, str):
+        return _SEVERITY_LEVELS.get(level.lower())
+    return None
 
 
 def _severity_from_score(score: float) -> Severity:
@@ -971,6 +1013,7 @@ def normalize_sarif(
     the reported URI is used and the hint is the fallback.
     """
     rule_properties = _sarif_rule_properties(sarif)
+    rule_levels = _sarif_rule_levels(sarif)
     raw: list[NormalizedFinding] = []
     unmapped: list[str] = []
     raw_count = 0
@@ -1003,11 +1046,15 @@ def normalize_sarif(
             message_text = (
                 str(message.get("text", "")) if isinstance(message, dict) else ""
             )
+            result_level = result.get("level")
+            level = (
+                result_level if result_level is not None else rule_levels.get(rule_id)
+            )
             raw.append(
                 NormalizedFinding(
                     rule_id=rule_id,
                     owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback_category),
-                    severity=_severity_from_properties(properties),
+                    severity=_severity_from_properties(properties, level),
                     file_path=canonical_file_path or uri,
                     line_start=line_start,
                     line_end=line_end,
@@ -1016,7 +1063,14 @@ def normalize_sarif(
                 )
             )
             raw_count += 1
-    raw.sort(key=lambda finding: (finding.rule_id, finding.line_start, finding.severity.value))
+    raw.sort(
+        key=lambda finding: (
+            finding.rule_id,
+            _line_bucket(finding.line_start),
+            _SEVERITY_RANK[finding.severity],
+            finding.line_start,
+        )
+    )
     deduped: list[NormalizedFinding] = []
     seen: set[tuple[str, str | None, str, int]] = set()
     for finding in raw:
