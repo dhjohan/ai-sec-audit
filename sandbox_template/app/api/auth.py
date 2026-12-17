@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -15,6 +16,8 @@ from app.schemas.auth import LoginRequest
 from app.schemas.user import UserCreate, UserRead
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_DUMMY_HASH = hash_password("timing-equalizer-not-a-real-password")
 
 
 async def _login_payload(request: Request) -> LoginRequest:
@@ -70,7 +73,14 @@ def register(payload: UserCreate, db: Session = Depends(get_db)) -> User:
         )
     user = User(email=payload.email, hashed_password=hash_password(payload.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        ) from None
     db.refresh(user)
     return user
 
@@ -82,22 +92,16 @@ def login(
     db: Session = Depends(get_db),
 ) -> User:
     user = db.scalar(select(User).where(User.email == payload.email))
-    if user is None:
+    hashed_password = user.hashed_password if user is not None else _DUMMY_HASH
+    try:
+        password_matches = verify_password(payload.password, hashed_password)
+    except pwdlib.exceptions.PwdlibError:
+        password_matches = False
+    if user is None or not password_matches:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
-    try:
-        if not verify_password(payload.password, user.hashed_password):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
-    except pwdlib.exceptions.PwdlibError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-        ) from None
     start_session(response, user.id)
     return user
 
