@@ -363,6 +363,25 @@ def _findings_section(summary: Mapping[str, Any]) -> list[str]:
     return _section("Findings by OWASP category", _table(("category", "findings"), rows, (1,)))
 
 
+def _pip_audit_detail_lines(pip_audit: Mapping[str, Any]) -> list[str]:
+    """Diagnostic lines for the run-level pip-audit stage (empty when healthy)."""
+    lines: list[str] = []
+    if "dependencies_audited" in pip_audit:
+        lines.append(
+            "pip-audit dependencies audited: "
+            + str(_as_int(pip_audit.get("dependencies_audited")))
+        )
+    skipped = _string_list(pip_audit.get("skipped_uninstalled"))
+    if skipped:
+        lines.append("pip-audit skipped (not installed): " + ", ".join(skipped))
+    if _text(pip_audit.get("status"), "") == "error":
+        detail = pip_audit.get("error") or pip_audit.get("stderr") or ""
+        lines.append(
+            "pip-audit error: " + _cell_text(_text(detail, "no diagnostics captured"))
+        )
+    return lines
+
+
 def _supply_chain_section(summary: Mapping[str, Any], stats: Mapping[str, Any] | None) -> list[str]:
     rows = [
         ("semgrep_findings_total", str(_as_int(summary.get("semgrep_findings_total")))),
@@ -371,6 +390,7 @@ def _supply_chain_section(summary: Mapping[str, Any], stats: Mapping[str, Any] |
         ("pypi_missing_packages_total", str(_as_int(summary.get("pypi_missing_packages_total")))),
     ]
     lines = _section("Supply chain", _table(("metric", "value"), rows))
+    lines.extend(_pip_audit_detail_lines(_mapping(summary.get("pip_audit"))))
     triage = sorted(set(_string_list(summary.get("manual_triage"))))
     lines.append(f"manual triage: {', '.join(triage) if triage else 'none'}")
     lines.append("")

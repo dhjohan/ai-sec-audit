@@ -290,6 +290,38 @@ def test_supply_chain_metrics_and_sorted_manual_triage() -> None:
     assert "manual triage: CWE-116, CWE-276" in text
 
 
+def test_supply_chain_surfaces_pip_audit_error_diagnostics() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 0,
+        "skipped_uninstalled": ["jwt", "timedelta"],
+        "status": "error",
+        "exit_code": 2,
+        "stderr": "audit backend down",
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "pip-audit dependencies audited: 0" in text
+    assert "pip-audit skipped (not installed): jwt, timedelta" in text
+    assert "pip-audit error: audit backend down" in text
+
+
+def test_supply_chain_pip_audit_detail_lines_when_healthy() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 12,
+        "skipped_uninstalled": [],
+        "status": "pass",
+        "exit_code": 0,
+        "packages_with_vulnerabilities": 0,
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "pip-audit dependencies audited: 12" in text
+    assert "pip-audit error:" not in text
+    assert "pip-audit skipped" not in text
+
+
 def test_top_packages_ranked_by_frequency_then_name() -> None:
     text = render_report(_summary(), _evaluations())
 

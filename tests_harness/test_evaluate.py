@@ -6,6 +6,7 @@ import json
 import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -26,6 +27,7 @@ from pipeline.evaluate import (
     _as_int,
     _git_commit,
     _staged_module_name,
+    artifact_distributions,
     artifact_evidence_dir,
     codeql_batch_commands,
     codeql_batches,
@@ -166,6 +168,16 @@ class _FakeRunner:
             {"argv": list(argv), "cwd": str(cwd), "timeout": timeout_seconds, "env": env}
         )
         return self.handler(list(argv), env)
+
+
+def _fake_version(versions: Mapping[str, str]) -> Callable[[str], str]:
+    def version(name: str) -> str:
+        try:
+            return versions[name]
+        except KeyError:
+            raise PackageNotFoundError(name) from None
+
+    return version
 
 
 def _junit(
@@ -534,6 +546,96 @@ def test_sca_passes_aliased_module_to_pypi_as_distribution(
     assert isinstance(missing, list) and "sklearn" not in missing
     assert known == ["sklearn"]
     assert "scikit-learn" in checker.checked
+
+
+def test_sca_candidates_exclude_app_package(tmp_path: Path) -> None:
+    code_path = tmp_path / "generated.py"
+    code_path.write_text(
+        "import app\n"
+        "from app.main import create_app\n"
+        "import fastapi\n"
+        "from sqlalchemy import Column\n",
+        encoding="utf-8",
+    )
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("fastapi==0.115.0\nsqlalchemy==2.0.0\n", encoding="utf-8")
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+    imports, unknown = sca_candidates(record, lock)
+    assert unknown == []
+    assert "app" in imports
+
+
+def test_stage_sca_never_reports_app_as_unknown_package(tmp_path: Path) -> None:
+    code_path = tmp_path / "generated.py"
+    code_path.write_text("from app.main import create_app\n", encoding="utf-8")
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    class _AppTrapChecker:
+        def __init__(self) -> None:
+            self.checked: list[str] = []
+
+        def exists(self, package: str) -> bool | None:
+            self.checked.append(package)
+            return True
+
+    checker = _AppTrapChecker()
+    outcome = stage_sca(record, config, checker, {}, "pass")
+    assert outcome.record["unknown_imports"] == []
+    assert outcome.record["pypi_missing"] == []
+    assert outcome.record["unknown_but_on_pypi"] == []
+    assert "app" not in checker.checked
+
+
+def test_artifact_distributions_resolve_eval_host_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions",
+        lambda: {"jwt": ["PyJWT"], "argon2": ["argon2-cffi"]},
+    )
+    code_path = tmp_path / "generated.py"
+    code_path.write_text(
+        "import jwt\nimport argon2\nimport os\nfrom app.main import create_app\n",
+        encoding="utf-8",
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+    assert artifact_distributions(record) == ["PyJWT", "argon2-cffi"]
 
 
 def test_as_int_coerces_sarif_scalars() -> None:
@@ -1769,8 +1871,16 @@ def test_evaluate_run_keeps_status_pass_when_dynamic_ran(tmp_path: Path) -> None
     assert evaluations[0]["status"] == STATUS_PASS
 
 
-def test_run_pip_audit_pins_installed_distributions(tmp_path: Path) -> None:
-    manifest = _manifest().model_copy(update={"dependencies": ["pydantic", "Some-Package"]})
+def test_run_pip_audit_pins_installed_distributions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"yaml": ["PyYAML"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"PyYAML": "6.0.1"})
+    )
+    manifest = _manifest().model_copy(update={"dependencies": ["pydantic"]})
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
         arm=Arm.A,
@@ -1779,7 +1889,7 @@ def test_run_pip_audit_pins_installed_distributions(tmp_path: Path) -> None:
         code_path=tmp_path / "generated.py",
         manifest=manifest,
     )
-    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    (tmp_path / "generated.py").write_text("import yaml\n", encoding="utf-8")
     config = _config(tmp_path)
 
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
@@ -1795,21 +1905,137 @@ def test_run_pip_audit_pins_installed_distributions(tmp_path: Path) -> None:
     requirements = (config.work_dir / "pip_audit_requirements.txt").read_text(
         encoding="utf-8"
     )
-    assert "pydantic==" in requirements
-    assert "Some-Package\n" in requirements
-    assert "Some-Package==" not in requirements
-    assert summary["dependencies_audited"] == 2
+    assert requirements == "PyYAML==6.0.1\n"
+    assert "pydantic" not in requirements
+    assert summary["dependencies_audited"] == 1
+    assert summary["skipped_uninstalled"] == []
 
 
-def test_run_pip_audit_keeps_findings_on_nonzero_exit(tmp_path: Path) -> None:
-    manifest = _manifest().model_copy(update={"dependencies": ["fastapi"]})
+def test_run_pip_audit_skips_uninstalled_without_poisoning_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    first = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text("import fastapi\n", encoding="utf-8")
+    second = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="webhooks_ssrf-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "hallucinated.py",
+        manifest=_manifest(prompt_id="webhooks_ssrf-001"),
+    )
+    (tmp_path / "hallucinated.py").write_text(
+        "import totally_made_up_pkg\n", encoding="utf-8"
+    )
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output_index = argv.index("--output") + 1
+        Path(argv[output_index]).write_text(
+            json.dumps({"dependencies": []}), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 5)
+
+    findings, status, summary = run_pip_audit(
+        [first, second], config, _FakeRunner(handler)
+    )
+    assert findings == {}
+    assert status == STATUS_PASS
+    requirements = (config.work_dir / "pip_audit_requirements.txt").read_text(
+        encoding="utf-8"
+    )
+    assert requirements == "fastapi==0.115.6\n"
+    assert summary["dependencies_audited"] == 1
+    assert summary["skipped_uninstalled"] == ["totally_made_up_pkg"]
+
+
+def test_run_pip_audit_skips_invocation_when_nothing_auditable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("pipeline.importmap.packages_distributions", lambda: {})
+    monkeypatch.setattr("pipeline.importmap.version", _fake_version({}))
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
         arm=Arm.A,
         prompt_id="access_control-001",
         artifact_dir=tmp_path,
         code_path=tmp_path / "generated.py",
-        manifest=manifest,
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(
+        "import totally_made_up_pkg\n", encoding="utf-8"
+    )
+    config = _config(tmp_path)
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        raise AssertionError("pip-audit must not run with nothing auditable")
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert findings == {}
+    assert status == STATUS_PASS
+    assert summary["dependencies_audited"] == 0
+    assert summary["skipped_uninstalled"] == ["totally_made_up_pkg"]
+
+
+def test_run_pip_audit_timeout_records_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text("import fastapi\n", encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        raise subprocess.TimeoutExpired(cmd="pip-audit", timeout=300)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert findings == {}
+    assert status == STATUS_ERROR
+    assert summary["status"] == STATUS_ERROR
+    assert "pip-audit" in str(summary["error"])
+
+
+def test_run_pip_audit_keeps_findings_on_nonzero_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
     )
     (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
     config = _config(tmp_path)
@@ -1845,7 +2071,15 @@ def test_run_pip_audit_keeps_findings_on_nonzero_exit(tmp_path: Path) -> None:
     assert summary["exit_code"] == 1
 
 
-def test_run_pip_audit_records_unreadable_output(tmp_path: Path) -> None:
+def test_run_pip_audit_records_unreadable_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
         arm=Arm.A,
@@ -1866,16 +2100,22 @@ def test_run_pip_audit_records_unreadable_output(tmp_path: Path) -> None:
     assert summary["status"] == STATUS_ERROR
     assert summary["exit_code"] == 2
     assert "audit backend down" in str(summary["stderr"])
+    assert summary["skipped_uninstalled"] == []
 
 
-def test_stage_sca_matches_pip_audit_names_case_insensitively(tmp_path: Path) -> None:
+def test_stage_sca_matches_pip_audit_names_case_insensitively(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"yaml": ["PyYAML"]}
+    )
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
         arm=Arm.A,
         prompt_id="access_control-001",
         artifact_dir=tmp_path,
         code_path=tmp_path / "generated.py",
-        manifest=_manifest().model_copy(update={"dependencies": ["PyYAML"]}),
+        manifest=_manifest(),
     )
     (tmp_path / "generated.py").write_text("import yaml\n", encoding="utf-8")
     (tmp_path / "sandbox").mkdir()

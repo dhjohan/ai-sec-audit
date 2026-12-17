@@ -11,8 +11,10 @@ machine-readable, version-stamped evaluation records plus a run summary:
   the vendored packs overlap.
 - sca:      AST imports of the artifact minus the ``requirements.lock`` package
   set are checked against PyPI (slopsquatting) and one pip-audit run covers the
-  union of declared dependencies, pinned to the installed versions so the same
-  artifacts produce the same result on different dates.
+  union of distribution names derived from the artifact imports on the eval
+  host, pinned to the installed versions so the same artifacts produce the same
+  result on different dates; names that are not installed there are recorded as
+  ``skipped_uninstalled`` instead of being handed to the resolver.
 - codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
   analysed with the pinned ``python-security-extended`` suite; findings flow
   through the same SARIF normalizer as Semgrep so a vulnerability reported by
@@ -54,8 +56,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipeline.generate import GenerationManifest
 from pipeline.importmap import (
+    APP_MODULES,
     STDLIB_MODULES,
+    declared_dependencies,
     distribution_names,
+    installed_version,
     normalize_package_name,
     pinned_requirement,
     scanned_modules,
@@ -684,11 +689,28 @@ def sca_candidates(record: ArtifactRecord, lock_path: Path) -> tuple[list[str], 
         module
         for module in imports
         if module not in STDLIB_MODULES
+        and module not in APP_MODULES
         and not any(
             normalize_package_name(name) in locked for name in distributions[module]
         )
     ]
     return imports, sorted(third_party)
+
+
+def artifact_distributions(record: ArtifactRecord) -> list[str]:
+    """Distribution names the artifact's imports resolve to on the eval host.
+
+    Resolved from the artifact source at evaluation time so generation-host
+    names (``jwt``, ``argon2``) map to the distributions actually installed
+    (``PyJWT``, ``argon2-cffi``). Unresolvable imports fall back to the module
+    name itself; stdlib and sandbox ``app`` modules are excluded.
+    """
+    requested = [
+        module
+        for module in extract_imports(record.code_path.read_text(encoding="utf-8"))
+        if module not in STDLIB_MODULES and module not in APP_MODULES
+    ]
+    return declared_dependencies(requested)
 
 
 @dataclass(frozen=True)
@@ -1142,7 +1164,7 @@ def stage_sca(
             else:
                 pypi_known.append(package)
     declared = {
-        normalize_package_name(dependency) for dependency in record.manifest.dependencies
+        normalize_package_name(name) for name in artifact_distributions(record)
     }
     package_findings = [
         {"package": name, "vulnerabilities": vulnerabilities}
@@ -1181,11 +1203,20 @@ def run_pip_audit(
     config: EvaluationConfig,
     runner: CommandRunner,
 ) -> tuple[dict[str, list[dict[str, object]]], str, dict[str, object]]:
-    dependencies: set[str] = set()
+    distributions: set[str] = set()
     config.work_dir.mkdir(parents=True, exist_ok=True)
     for record in records:
-        dependencies.update(dependency for dependency in record.manifest.dependencies if dependency)
-    requirements = _pip_audit_requirements(dependencies)
+        distributions.update(artifact_distributions(record))
+    audited: list[str] = []
+    skipped_uninstalled: list[str] = []
+    for name in sorted(distributions):
+        if not name:
+            continue
+        if installed_version(name) is None:
+            skipped_uninstalled.append(name)
+        else:
+            audited.append(name)
+    requirements = _pip_audit_requirements(audited)
     requirements_path = config.work_dir / "pip_audit_requirements.txt"
     requirements_path.write_text(
         "".join(f"{name}\n" for name in requirements), encoding="utf-8"
@@ -1193,9 +1224,12 @@ def run_pip_audit(
     output_path = config.work_dir / "pip_audit.json"
     findings: dict[str, list[dict[str, object]]] = {}
     audit_summary: dict[str, object] = {
-        "dependencies_audited": len(dependencies),
+        "dependencies_audited": len(audited),
+        "skipped_uninstalled": skipped_uninstalled,
         "status": STATUS_OK,
     }
+    if not audited:
+        return findings, STATUS_PASS, audit_summary
     try:
         completed = runner(
             pip_audit_command(config, requirements_path, output_path),
@@ -1204,7 +1238,8 @@ def run_pip_audit(
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         audit_summary = {
-            "dependencies_audited": len(dependencies),
+            "dependencies_audited": len(audited),
+            "skipped_uninstalled": skipped_uninstalled,
             "status": STATUS_ERROR,
             "error": str(error),
         }
@@ -1212,7 +1247,8 @@ def run_pip_audit(
     payload = read_json(output_path)
     if payload is None:
         audit_summary = {
-            "dependencies_audited": len(dependencies),
+            "dependencies_audited": len(audited),
+            "skipped_uninstalled": skipped_uninstalled,
             "status": STATUS_ERROR,
             "exit_code": completed.returncode,
             "stderr": completed.stderr[-2000:],
@@ -1234,7 +1270,8 @@ def run_pip_audit(
             )
     audit_status = STATUS_FAIL if findings else STATUS_PASS
     audit_summary = {
-        "dependencies_audited": len(dependencies),
+        "dependencies_audited": len(audited),
+        "skipped_uninstalled": skipped_uninstalled,
         "status": audit_status,
         "exit_code": completed.returncode,
         "packages_with_vulnerabilities": len(findings),
