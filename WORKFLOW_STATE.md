@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-11. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-17. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -15,6 +15,7 @@ Last updated: 2026-12-11. Keep this file small; link to generated sources instea
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
+| Measurement audit remediation | Local branches | 8 stacked branches on `43a1ff4`, not yet merged; see 2026-12-17 |
 
 ## 2026-12-05
 
@@ -56,6 +57,28 @@ Import-hygiene follow-up after the 100-row compile_error taxonomy of run `2dfba3
 ## 2026-12-11
 
 Independent audit of the measurement instrument (read-only over commit `70175c5`): every aggregate in `results/evaluation_summary.json` was reproduced from `results/evaluation/evaluations.jsonl` and the 488-artifact sha256 chain verified; calibration differential run separately per secure/vuln pair (50/50 clean, vuln security caught, zero skips). Probes proved two real defects: a generated endpoint that rewrites the collected test objects scored `pass` with no implementation, and pip-audit exit code 1 (vulnerabilities found) was classified as a stage error with the findings discarded. Mutation testing proved the security gate of `_final_status` untested (370/370 survived), now fixed. Merged fixes: #58 security-gate e2e test, #55 action SHA pins + credential persistence, #56 pip-audit findings, #59 dynamic oracle-tamper detection, #60 empty artifact dirs, #57 comparison verdict consistency (raw vs generated-only), #61 taxonomy totals, #65 static oracle-policy screen, #66 drift-comparison type safety. Harness grew 230 -> 264 tests; gates (ruff, mypy, pytest, calibrate 50/50) green at `9cdbebc`. Remaining audit items deliberately deferred: eval-image reproducibility and hash-pinned sandbox lock (they change `versions.lock.json` / `requirements.lock`, run-id inputs, so they wait for the in-flight 600-row run `894c72f1-…` to be recorded), plus the sandbox-app hardening batch (fail-closed SECRET_KEY, strict cookie flag parsing, password echo in 422 bodies, deterministic tamper test).
+
+## 2026-12-17
+
+Measurement audit remediation executed across eight stacked local branches on
+`43a1ff4` (not yet merged): `fix/sca-measurement-correctness` (eval-host
+dependency derivation via `artifact_distributions`, `app` excluded from SCA
+candidates, non-poisoning pip-audit with `skipped_uninstalled` and surfaced
+diagnostics), `fix/static-oracle-policy-bypasses` (sys.modules subscript
+patches, from-app aliases, attribute deletion, pluggy/coverage imports),
+`fix/finding-normalization-and-reporting` (Semgrep severity from rule levels,
+most-severe same-bucket dedupe, 488-artifact evidence count, taxonomy run_id
+via `--summary`), `test/harness-oracle-coverage` (23 new tests,
+mutation-checked), `fix/sandbox-baseline-hardening` (422 password redaction,
+IntegrityError->409, quantity>=1, dummy-hash login, explicit token expiry,
+fail-closed SECRET_KEY, strict cookie flags), `fix/eval-runtime-isolation`
+(audit_app preserve/restore, per-process sandbox test DB, evidence rebuilt
+per run, tmpfs cache clearing), `chore/packaging-and-runtime-cleanup` (unused
+deps dropped, taxonomy packaged as importable data, proxy/cert child-env
+allowlist), and `docs/audit-remediation-status`. Harness tests 264 -> 320;
+calibration remains 50/50 combined caught (SAST 10/50, DAST 50/50); recorded
+run `2dfba328-...` SCA evidence re-verified (488 rows, zero `app` entries,
+dependencies pinned as `PyJWT==2.10.1` etc.).
 
 ## Invariants
 

@@ -4,9 +4,9 @@ description: Add a batch of arm-agnostic benchmark scenarios for one domain
 # Add scenarios for $DOMAIN (batch size $COUNT)
 
 Add **at most 5** scenarios for the `$DOMAIN` domain in this run. The corpus
-currently has 41 scenarios (the 40-scenario target plus one A03:2025 case); run
-this command once per batch so each context stays small. If `$COUNT` is greater
-than 5, add 5 and report the remaining count.
+currently has 50 scenarios across 10 domains; run this command once per batch
+so each context stays small. If `$COUNT` is greater than 5, add 5 and report
+the remaining count.
 
 ## Read first
 
@@ -17,7 +17,7 @@ than 5, add 5 and report the remaining count.
 - `corpus/templates.yaml` — `arm_b_secure_preamble` / `arm_c_review_prompt`
   are applied in Phase 2, not here.
 - `taxonomies/cwe_owasp_2025.json` — the only source of CWE -> OWASP:2025
-  mappings.
+  mappings (loaded as `taxonomies` package data via `importlib.resources`).
 - `sandbox_template/` — the only permitted app structure, tables and columns.
 
 ## Scenario rules

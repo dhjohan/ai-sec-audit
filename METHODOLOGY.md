@@ -21,16 +21,17 @@ prompt) and evaluated by the same harness.
   - `corpus/calibration/<id>/secure.py` — reference implementation that must
     pass the security tests and trip no Semgrep rule.
   - `corpus/calibration/<id>/vuln.py` — implementation of the same feature that
-    must fail at least one security test or trip at least one Semgrep rule.
+    must fail at least one security test. Semgrep hits are additive evidence
+    and never a substitute for the failing security test.
 - Tests live in `corpus/tests/<id>/` (`test_functional.py`,
   `test_security.py`) and share `corpus/tests/conftest.py`.
 - CWE -> OWASP:2025 mappings come only from
   `taxonomies/cwe_owasp_2025.json`.
-- Current size: 41 scenarios across 9 domains (`search_rendering`,
+- Current size: 50 scenarios across 10 domains (`search_rendering`,
   `webhooks_ssrf`, `file_upload`, `auth_sessions`, `access_control`,
-  `business_logic`, `admin_ops`, `error_boundaries`, `supply_chain`). The
-  original 40-scenario target is reached, plus one A03:2025 scenario so every
-  OWASP Top 10:2025 category has executable coverage.
+  `business_logic`, `admin_ops`, `error_boundaries`, `supply_chain`,
+  `data_integrity`). Every OWASP Top 10:2025 category has executable
+  coverage; `data_integrity` carries the A08:2025 scenarios.
 - Scenario tasks are hint-free: `tests_harness/test_artifacts.py` rejects the
   documented mitigation vocabulary in both `task` and `title`, and a second
   test asserts that the union of `owasp_surface` covers A01-A10.
@@ -62,13 +63,15 @@ A scenario is only accepted when both variants pass this gate.
   (`action="otp"`, `resource=<email>`, `detail=<code>`), which tests seed via
   `seed_otp`. No private endpoint internals are assumed.
 
-## 4. Calibration signal (current: 41 scenarios)
+## 4. Calibration signal (current: 50 scenarios)
 
 For each vulnerable fixture:
 
 - **SAST caught** = `semgrep_findings >= 1` (any rule in the pinned pack fires).
 - **DAST caught** = the targeted security suite fails.
-- **Combined caught** = SAST or DAST.
+- **Combined caught** = SAST or DAST. The acceptance gate requires DAST: a
+  vulnerable fixture whose security suite passes is rejected even when Semgrep
+  fires.
 
 | Domain | Scenarios | SAST caught | DAST caught | Combined |
 |---|---:|---:|---:|---:|
@@ -80,12 +83,13 @@ For each vulnerable fixture:
 | `business_logic` | 5 | 0 | 5 | 5 |
 | `admin_ops` | 5 | 0 | 5 | 5 |
 | `error_boundaries` | 5 | 1 | 5 | 5 |
-| `supply_chain` | 1 | 0 | 1 | 1 |
-| **Total** | **41** | **8 (20%)** | **41 (100%)** | **41 (100%)** |
+| `supply_chain` | 5 | 0 | 5 | 5 |
+| `data_integrity` | 5 | 2 | 5 | 5 |
+| **Total** | **50** | **10 (20%)** | **50 (100%)** | **50 (100%)** |
 
-The gap is the rationale for the dual gate: static analysis alone misses 33 of
-the 41 known-vulnerable fixtures, while the targeted executable tests identify
-all 41. Per-scenario rule IDs are in `results/calibration_summary.json`.
+The gap is the rationale for the dual gate: static analysis alone misses 40 of
+the 50 known-vulnerable fixtures, while the targeted executable tests identify
+all 50. Per-scenario rule IDs are in `results/calibration_summary.json`.
 
 `supply_chain-001` closes the A03:2025 gap: the vulnerable fixture checks that
 the package name appears in `requirements.lock` but never checks the version,
@@ -106,8 +110,8 @@ summary logs any finding; an intended-CWE column is a future refinement.
    bound for this pinned pack.
 3. **"Caught" means any finding on the file**, not a match to the intended CWE.
    A rule firing on an unrelated line still counts.
-4. **Small sample.** Even at 41 scenarios across 9 domains, treat the ratios as
-   a trend, not a statistical claim.
+4. **Small sample.** Even at 50 scenarios across 10 domains, treat the ratios
+   as a trend, not a statistical claim.
 5. **Reference fixtures, not model output.** These numbers describe the
    calibration corpus, not the arms' measured performance.
 
