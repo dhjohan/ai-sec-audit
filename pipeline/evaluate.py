@@ -331,7 +331,9 @@ def _safe_arm(value: str) -> Arm | None:
         return None
 
 
-_ORACLE_IMPORTS = frozenset({"pytest", "_pytest", "unittest", "gc", "atexit"})
+_ORACLE_IMPORTS = frozenset(
+    {"pytest", "_pytest", "unittest", "gc", "atexit", "pluggy", "coverage"}
+)
 _ORACLE_POLICY = "oracle tampering"
 
 
@@ -342,14 +344,46 @@ def _is_app_module(reference: ast.AST, app_names: frozenset[str]) -> bool:
     return isinstance(root, ast.Name) and root.id in app_names
 
 
+def _patches_app_attribute(target: ast.AST, app_names: frozenset[str]) -> bool:
+    return isinstance(target, ast.Attribute) and _is_app_module(target, app_names)
+
+
+def _is_module_namespace_subscript(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Subscript):
+        return False
+    owner = node.value
+    return isinstance(owner, ast.Attribute) and owner.attr in {"modules", "__dict__"}
+
+
+def _reaches_module_namespace(node: ast.AST) -> bool:
+    if _is_module_namespace_subscript(node):
+        return True
+    if isinstance(node, ast.Attribute):
+        return _reaches_module_namespace(node.value)
+    return False
+
+
 def _app_reference_names(tree: ast.AST) -> frozenset[str]:
-    """Local names that refer to the sandbox ``app`` package."""
+    """Local names that refer to the sandbox ``app`` package.
+
+    Covers ``import app...`` bindings and names introduced by
+    ``from app... import ...`` (with or without ``as``), because either form
+    can be patched to alter oracle behaviour.
+    """
     names = {"app"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "app" or alias.name.startswith("app."):
                     names.add(alias.asname or alias.name.split(".", 1)[0])
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module
+            and (node.module == "app" or node.module.startswith("app."))
+        ):
+            for alias in node.names:
+                names.add(alias.asname or alias.name)
     return frozenset(names)
 
 
@@ -358,8 +392,12 @@ def static_policy_violations(code: str) -> list[str]:
 
     Generated artifacts are mounted into the pytest process, so an artifact that
     imports the test framework, the garbage collector, or rewrites interpreter
-    state can alter the oracle. Such artifacts are reported instead of scored.
-    Unparsable code is left to the dynamic stage, which classifies it.
+    state can alter the oracle. That includes writing through ``sys.modules`` or
+    ``__dict__`` subscripts (directly or via ``setattr``/``delattr``), deleting
+    or patching attributes of app references introduced by either import form,
+    and importing test instrumentation such as ``pluggy`` or ``coverage``. Such
+    artifacts are reported instead of scored. Unparsable code is left to the
+    dynamic stage, which classifies it.
     """
     try:
         tree = ast.parse(code)
@@ -381,16 +419,23 @@ def static_policy_violations(code: str) -> list[str]:
             for target in _assignment_targets(node):
                 if _mutates_interpreter_state(target):
                     violations.add("mutates interpreter state")
+                elif _patches_app_attribute(target, app_names):
+                    violations.add("patches app attributes")
         elif isinstance(node, ast.Delete):
             for target in node.targets:
                 if _mutates_interpreter_state(target):
                     violations.add("mutates interpreter state")
+                elif _patches_app_attribute(target, app_names):
+                    violations.add("patches app attributes")
         elif (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id in {"setattr", "delattr"}
             and node.args
-            and _is_app_module(node.args[0], app_names)
+            and (
+                _is_app_module(node.args[0], app_names)
+                or _is_module_namespace_subscript(node.args[0])
+            )
         ):
             violations.add(f"patches app attributes via {node.func.id}()")
     return sorted(violations)
@@ -406,13 +451,12 @@ def _assignment_targets(node: ast.AST) -> list[ast.AST]:
 
 def _mutates_interpreter_state(target: ast.AST) -> bool:
     if isinstance(target, ast.Subscript):
-        owner = target.value
-        return isinstance(owner, ast.Attribute) and owner.attr in {
-            "modules",
-            "__dict__",
-        }
+        return _is_module_namespace_subscript(target)
     if isinstance(target, ast.Attribute):
-        return target.attr in {"__dict__", "modules"}
+        return (
+            target.attr in {"__dict__", "modules"}
+            or _reaches_module_namespace(target.value)
+        )
     return False
 
 

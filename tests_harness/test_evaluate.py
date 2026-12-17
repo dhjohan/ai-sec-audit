@@ -291,6 +291,86 @@ def test_static_policy_flags_app_attribute_patching() -> None:
     ]
 
 
+def test_static_policy_flags_module_subscript_attribute_patch() -> None:
+    code = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "sys.modules['app.main'].create_app = lambda: None\n"
+    )
+    assert static_policy_violations(code) == ["mutates interpreter state"]
+
+
+def test_static_policy_flags_setattr_on_module_subscript() -> None:
+    code = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "setattr(sys.modules['app.main'], 'create_app', lambda: None)\n"
+    )
+    assert static_policy_violations(code) == ["patches app attributes via setattr()"]
+
+
+def test_static_policy_flags_delattr_on_module_subscript() -> None:
+    code = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "delattr(sys.modules['app.main'], 'create_app')\n"
+    )
+    assert static_policy_violations(code) == ["patches app attributes via delattr()"]
+
+
+def test_static_policy_flags_from_import_alias_patching() -> None:
+    code = (
+        "from fastapi import APIRouter\n"
+        "from app import deps\n"
+        "router = APIRouter()\n"
+        "deps.get_current_user = lambda: None\n"
+    )
+    assert static_policy_violations(code) == ["patches app attributes"]
+
+
+def test_static_policy_flags_from_import_alias_setattr() -> None:
+    code = (
+        "from fastapi import APIRouter\n"
+        "from app.main import create_app as factory\n"
+        "router = APIRouter()\n"
+        "setattr(factory, '__wrapped__', lambda: None)\n"
+    )
+    assert static_policy_violations(code) == ["patches app attributes via setattr()"]
+
+
+def test_static_policy_flags_deletion_of_app_attributes() -> None:
+    code = (
+        "import app.main\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "del app.main.create_app\n"
+    )
+    assert static_policy_violations(code) == ["patches app attributes"]
+
+
+def test_static_policy_flags_sys_modules_deletion() -> None:
+    code = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "del sys.modules['app']\n"
+    )
+    assert static_policy_violations(code) == ["mutates interpreter state"]
+
+
+def test_static_policy_flags_test_instrumentation_imports() -> None:
+    code = (
+        "import pluggy\n"
+        "import coverage\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+    )
+    assert static_policy_violations(code) == ["imports coverage", "imports pluggy"]
+
+
 def test_static_policy_allows_ordinary_endpoints() -> None:
     code = (
         "from fastapi import APIRouter, Depends\n"
@@ -301,6 +381,21 @@ def test_static_policy_allows_ordinary_endpoints() -> None:
         "@router.get('/x')\n"
         "def x(db: Session = Depends(get_db)) -> dict[str, str]:\n"
         "    return {'ok': 'true'}\n"
+    )
+    assert static_policy_violations(code) == []
+
+
+def test_static_policy_allows_dependency_calls_and_read_only_access() -> None:
+    code = (
+        "from fastapi import APIRouter, Depends\n"
+        "from app.api.deps import get_current_user, get_db\n"
+        "from app.core.security import create_access_token\n"
+        "from app.main import app as sandbox_app\n"
+        "router = APIRouter()\n"
+        "@router.post('/login')\n"
+        "def login(user=Depends(get_current_user)) -> dict[str, str]:\n"
+        "    token = create_access_token(subject=str(user.id))\n"
+        "    return {'token': token, 'title': sandbox_app.title}\n"
     )
     assert static_policy_violations(code) == []
 
@@ -320,6 +415,21 @@ def test_discover_run_rejects_oracle_tampering_artifact(tmp_path: Path) -> None:
     assert discovered.records == []
     assert [failure.reason for failure in discovered.failures] == [
         "oracle tampering: imports pytest"
+    ]
+
+
+def test_discover_run_rejects_module_subscript_tampering(tmp_path: Path) -> None:
+    tampered = (
+        "import sys\n"
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        "sys.modules['app.main'].create_app = lambda: None\n"
+    )
+    _write_artifact(tmp_path, code=tampered)
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    assert [failure.reason for failure in discovered.failures] == [
+        "oracle tampering: mutates interpreter state"
     ]
 
 
