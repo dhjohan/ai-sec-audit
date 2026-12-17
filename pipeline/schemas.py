@@ -18,6 +18,7 @@ of the models.
 from __future__ import annotations
 
 import hashlib
+import importlib.resources
 import json
 from datetime import UTC, datetime
 from enum import Enum
@@ -113,15 +114,20 @@ class PromptSpec(BaseModel):
     user_prompt_sha256: str
 
 
-_TAXONOMY_PATH = (
-    Path(__file__).resolve().parent.parent / "taxonomies" / "cwe_owasp_2025.json"
-)
+TAXONOMY_PACKAGE = "taxonomies"
+_TAXONOMY_RESOURCE = "cwe_owasp_2025.json"
+
+
+def taxonomy_payload() -> dict[str, Any]:
+    """Parsed CWE->OWASP taxonomy loaded from the installed ``taxonomies`` package."""
+    resource = importlib.resources.files(TAXONOMY_PACKAGE).joinpath(_TAXONOMY_RESOURCE)
+    payload: dict[str, Any] = json.loads(resource.read_text(encoding="utf-8"))
+    return payload
 
 
 @lru_cache(maxsize=1)
 def _known_cwes() -> frozenset[str]:
-    data = json.loads(_TAXONOMY_PATH.read_text())
-    return frozenset(data["cwe_to_owasp"])
+    return frozenset(taxonomy_payload()["cwe_to_owasp"])
 
 
 class CorpusScenario(BaseModel):

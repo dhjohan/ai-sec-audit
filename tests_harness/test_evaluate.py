@@ -14,6 +14,7 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 import pytest
 
 from pipeline.evaluate import (
+    CHILD_ENV_ALLOWLIST,
     STATUS_COMPILE_ERROR,
     STATUS_ERROR,
     STATUS_FAIL,
@@ -1688,6 +1689,24 @@ def test_sanitized_child_env_keeps_allowlisted_environment(
     assert sanitized["SYSTEMROOT"] == "C:\\Windows"
     assert "AWS_SECRET_ACCESS_KEY" not in sanitized
     assert "GITHUB_TOKEN" not in sanitized
+
+
+def test_sanitized_child_env_keeps_proxy_and_certificate_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.internal:3128")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    monkeypatch.setenv("SSL_CERT_FILE", "/certs/ca.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/certs/ca.pem")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "leak")
+    sanitized = sanitized_child_env()
+    assert sanitized["HTTP_PROXY"] == "http://proxy.internal:3128"
+    assert sanitized["NO_PROXY"] == "localhost,127.0.0.1"
+    assert sanitized["SSL_CERT_FILE"] == "/certs/ca.pem"
+    assert sanitized["REQUESTS_CA_BUNDLE"] == "/certs/ca.pem"
+    assert "AWS_SECRET_ACCESS_KEY" not in sanitized
+    for name in ("http_proxy", "https_proxy", "no_proxy"):
+        assert name in CHILD_ENV_ALLOWLIST
 
 
 def test_sanitized_child_env_rejects_credential_overrides_case_insensitively() -> None:

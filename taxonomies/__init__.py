@@ -1,0 +1,1 @@
+"""CWE -> OWASP Top 10:2025 mapping shipped as importable package data."""

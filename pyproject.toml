@@ -9,11 +9,6 @@ description = "AI code security benchmark: pipeline, analysis, and harness"
 requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2",
-    "scipy",
-    "statsmodels",
-    "pandas",
-    "matplotlib",
-    "seaborn",
     "pyyaml",
 ]
 
@@ -25,7 +20,10 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["analysis", "pipeline"]
+packages = ["analysis", "pipeline", "taxonomies"]
+
+[tool.setuptools.package-data]
+taxonomies = ["*.json"]
 
 [tool.ruff]
 line-length = 100

@@ -68,7 +68,14 @@ from pipeline.importmap import (
     pinned_requirement,
     scanned_modules,
 )
-from pipeline.schemas import Arm, NormalizedFinding, OWASPTop10_2025, Severity, sha256_str
+from pipeline.schemas import (
+    Arm,
+    NormalizedFinding,
+    OWASPTop10_2025,
+    Severity,
+    sha256_str,
+    taxonomy_payload,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RUN_ID = uuid.UUID("036340a9-1d07-43a8-bd28-c2d5650b90e7")
@@ -97,7 +104,7 @@ STATUS_ERROR = "error"
 STATUS_NOT_RUN = "not_run"
 STATUS_OK = "ok"
 
-_TAXONOMY_PATH = ROOT / "taxonomies" / "cwe_owasp_2025.json"
+_TAXONOMY_LABEL = "taxonomies/cwe_owasp_2025.json"
 
 
 class EvaluationInputError(RuntimeError):
@@ -137,12 +144,24 @@ def _sarif_results_for_file(sarif: dict[str, Any], file_name: str) -> dict[str, 
     return {"runs": runs}
 
 
-def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
+def load_taxonomy(path: Path | None = None) -> tuple[dict[str, str], str]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = (
+            taxonomy_payload()
+            if path is None
+            else json.loads(path.read_text(encoding="utf-8"))
+        )
         return dict(data["cwe_to_owasp"]), str(data["fallback_category"])
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
-        raise EvaluationInputError(f"unreadable taxonomy {path}: {error}") from error
+    except (
+        OSError,
+        ImportError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as error:
+        target = path if path is not None else _TAXONOMY_LABEL
+        raise EvaluationInputError(f"unreadable taxonomy {target}: {error}") from error
 
 
 @dataclass(frozen=True)
@@ -245,6 +264,16 @@ CHILD_ENV_ALLOWLIST = (
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "PROCESSOR_IDENTIFIER",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
 )
 CHILD_ENV_DENY_MARKERS = (
     "KEY",
