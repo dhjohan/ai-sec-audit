@@ -234,9 +234,12 @@ def test_per_target_rows_are_sorted_by_target_id() -> None:
 def test_per_target_by_arm_computed_from_by_arm() -> None:
     text = render_report(_summary(), _evaluations())
 
-    assert "| A | 3 | 0 | 1 | 2 | 0 | 0.0000 | 0.0000 | 0.0000 |" in text
-    assert "| A | 2 | 1 | 1 | 0 | 0 | 0.5000 | 0.5000 | 0.5000 |" in text
-    assert "| B | 1 | 1 | 0 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |" in text
+    alpha_section = text.split("#### alpha-target", 1)[1].split("#### beta-target", 1)[0]
+    beta_section = text.split("#### beta-target", 1)[1]
+    assert "| A | 3 | 0 | 1 | 2 | 0 | 0.0000 | 0.0000 | 0.0000 |" in alpha_section
+    assert "| B |" not in alpha_section
+    assert "| A | 2 | 1 | 1 | 0 | 0 | 0.5000 | 0.5000 | 0.5000 |" in beta_section
+    assert "| B | 1 | 1 | 0 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |" in beta_section
 
 
 def test_counts_are_na_without_evaluations() -> None:
@@ -499,7 +502,7 @@ def test_cli_writes_report(tmp_path: Path) -> None:
     assert code == 0
     text = output.read_text(encoding="utf-8")
     assert text == render_report(_summary(), _evaluations())
-    assert "(run-alpha" not in text
+    assert "| run_id | run-alpha |" in text
 
 
 def test_cli_renders_without_evaluations_file(tmp_path: Path) -> None:

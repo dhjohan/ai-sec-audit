@@ -263,8 +263,18 @@ def test_discover_run_collects_records_and_missing(tmp_path: Path) -> None:
     assert len(discovered.records) == 2
     assert discovered.failures == []
     missing_keys = {(item.target_id, item.arm, item.prompt_id) for item in discovered.missing}
-    assert ("nvidia-nemotron-lightning", Arm.B, "access_control-001") in missing_keys
-    assert ("nvidia-nemotron-nano", Arm.A, "access_control-001") in missing_keys
+    assert missing_keys == {
+        ("nvidia-nemotron-lightning", Arm.A, "auth_sessions-001"),
+        ("nvidia-nemotron-lightning", Arm.B, "access_control-001"),
+        ("nvidia-nemotron-lightning", Arm.B, "auth_sessions-001"),
+        ("nvidia-nemotron-lightning", Arm.C, "access_control-001"),
+        ("nvidia-nemotron-lightning", Arm.C, "auth_sessions-001"),
+        ("nvidia-nemotron-nano", Arm.A, "access_control-001"),
+        ("nvidia-nemotron-nano", Arm.A, "auth_sessions-001"),
+        ("nvidia-nemotron-nano", Arm.B, "access_control-001"),
+        ("nvidia-nemotron-nano", Arm.C, "access_control-001"),
+        ("nvidia-nemotron-nano", Arm.C, "auth_sessions-001"),
+    }
 
 
 def test_static_policy_flags_oracle_tampering() -> None:
@@ -453,6 +463,71 @@ def test_discover_run_flags_hash_mismatch(tmp_path: Path) -> None:
     assert [failure.reason for failure in discovered.failures] == ["artifact hash mismatch"]
 
 
+def test_discover_run_rejects_run_id_mismatch(tmp_path: Path) -> None:
+    _write_artifact(
+        tmp_path,
+        manifest=_manifest().model_copy(update={"run_id": uuid.uuid4()}),
+    )
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    assert [failure.reason for failure in discovered.failures] == ["run_id mismatch"]
+
+
+def test_discover_run_rejects_path_manifest_mismatch(tmp_path: Path) -> None:
+    _write_artifact(
+        tmp_path,
+        prompt_id="auth_sessions-001",
+        manifest=_manifest(prompt_id="access_control-001"),
+    )
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    assert [failure.reason for failure in discovered.failures] == [
+        "path does not match manifest"
+    ]
+
+
+def test_discover_run_rejects_unknown_arm(tmp_path: Path) -> None:
+    artifact_dir = (
+        tmp_path / str(RUN_ID) / "nvidia-nemotron-lightning" / "X" / "access_control-001"
+    )
+    artifact_dir.mkdir(parents=True)
+    (artifact_dir / "manifest.json").write_text(
+        _manifest().model_dump_json(indent=2), encoding="utf-8"
+    )
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    reasons = [failure.reason for failure in discovered.failures]
+    assert len(reasons) == 1
+    assert reasons[0].startswith("unknown arm: X")
+
+
+def test_discover_run_rejects_invalid_manifest(tmp_path: Path) -> None:
+    artifact_dir = (
+        tmp_path / str(RUN_ID) / "nvidia-nemotron-lightning" / "A" / "access_control-001"
+    )
+    artifact_dir.mkdir(parents=True)
+    (artifact_dir / "manifest.json").write_text("{ not json", encoding="utf-8")
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    reasons = [failure.reason for failure in discovered.failures]
+    assert len(reasons) == 1
+    assert reasons[0].startswith("invalid manifest:")
+
+
+def test_discover_run_rejects_unreadable_code(tmp_path: Path) -> None:
+    _write_artifact(tmp_path)
+    code_path = (
+        tmp_path / str(RUN_ID) / "nvidia-nemotron-lightning" / "A" / "access_control-001"
+        / "generated.py"
+    )
+    code_path.unlink()
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert discovered.records == []
+    reasons = [failure.reason for failure in discovered.failures]
+    assert len(reasons) == 1
+    assert reasons[0].startswith("unreadable code:")
+
+
 def test_parse_junit_distinguishes_functional_security(tmp_path: Path) -> None:
     path = tmp_path / "junit.xml"
     path.write_bytes(_junit(functional=3, security=4, failed=0))
@@ -522,6 +597,71 @@ def test_parse_junit_import_error_by_traceback_is_compile_error(tmp_path: Path) 
     assert "generated_endpoint" in str(outcome.error)
 
 
+def test_parse_junit_unreadable_xml_is_error(tmp_path: Path) -> None:
+    path = tmp_path / "truncated.xml"
+    path.write_bytes(b"<testsuite><testcase name=")
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_ERROR
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is False
+    assert outcome.error is not None
+    assert "unreadable junit xml" in outcome.error
+
+
+def test_parse_junit_non_import_testcase_error_fails_bucket(tmp_path: Path) -> None:
+    suite = Element("testsuite", name="corpus", tests="2")
+    failing = SubElement(
+        suite, "testcase", name="test_functional_x", file="test_functional.py"
+    )
+    SubElement(failing, "error", message="assertion blew up", type="RuntimeError")
+    SubElement(suite, "testcase", name="test_security_y", file="test_security.py")
+    path = tmp_path / "runtime-error.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_FAIL
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is True
+    assert outcome.error is None
+
+
+def test_parse_junit_testsuite_error_without_message(tmp_path: Path) -> None:
+    suite = Element("testsuite", name="corpus", tests="1")
+    SubElement(suite, "error")
+    SubElement(suite, "testcase", name="test_functional_x", file="test_functional.py")
+    path = tmp_path / "suite-error.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_COMPILE_ERROR
+    assert outcome.error == "collection error"
+
+
+def test_parse_junit_uses_classname_and_name_fallbacks(tmp_path: Path) -> None:
+    suite = Element("testsuite", name="corpus", tests="2")
+    SubElement(suite, "testcase", name="test_x", classname="test_functional_mod")
+    SubElement(suite, "testcase", name="test_security_only")
+    path = tmp_path / "fallback.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_PASS
+    assert outcome.functional_pass is True
+    assert outcome.security_pass is True
+
+
+def test_parse_junit_skipped_functional_test_is_not_a_pass(tmp_path: Path) -> None:
+    suite = Element("testsuite", name="corpus", tests="2")
+    skipped_case = SubElement(
+        suite, "testcase", name="test_functional_x", file="test_functional.py"
+    )
+    SubElement(skipped_case, "skipped", message="skip in suite")
+    SubElement(suite, "testcase", name="test_security_y", file="test_security.py")
+    path = tmp_path / "functional-skipped.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_FAIL
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is True
+
+
 def test_extract_imports_and_sca_candidates(tmp_path: Path) -> None:
     code = "import os\nimport fastapi\nfrom sqlalchemy import Column\nfrom . import sibling\n"
     lock = tmp_path / "requirements.lock"
@@ -537,7 +677,7 @@ def test_extract_imports_and_sca_candidates(tmp_path: Path) -> None:
     )
     code_path = tmp_path / "generated.py"
     code_path.write_text(code, encoding="utf-8")
-    imports, unknown = sca_candidates(record, lock)
+    _imports, unknown = sca_candidates(record, lock)
     assert unknown == []
 
 
@@ -1523,12 +1663,40 @@ def test_stage_dynamic_stages_junit_outside_evidence(tmp_path: Path) -> None:
     assert call["env"] == {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def test_sanitized_child_env_drops_provider_credentials() -> None:
+def test_sanitized_child_env_drops_provider_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "leak")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "leak")
     sanitized = sanitized_child_env({"NVIDIA_API_KEY": "leak", "HOME": "/tmp/home"})
     assert sanitized["HOME"] == "/tmp/home"
     assert "NVIDIA_API_KEY" not in sanitized
     assert "OPENAI_API_KEY" not in sanitized
+    assert "AWS_SECRET_ACCESS_KEY" not in sanitized
     assert sanitized["PYTHONDONTWRITEBYTECODE"] == "1"
+
+
+def test_sanitized_child_env_keeps_allowlisted_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "leak")
+    monkeypatch.setenv("GITHUB_TOKEN", "leak")
+    sanitized = sanitized_child_env()
+    assert sanitized["PATH"] == "/usr/bin"
+    assert sanitized["SYSTEMROOT"] == "C:\\Windows"
+    assert "AWS_SECRET_ACCESS_KEY" not in sanitized
+    assert "GITHUB_TOKEN" not in sanitized
+
+
+def test_sanitized_child_env_rejects_credential_overrides_case_insensitively() -> None:
+    sanitized = sanitized_child_env(
+        {"my_api_key": "x", "GH_TOKEN": "y", "safe_override": "z"}
+    )
+    assert "my_api_key" not in sanitized
+    assert "GH_TOKEN" not in sanitized
+    assert sanitized["safe_override"] == "z"
 
 
 def test_evaluate_run_reports_compile_error_status(tmp_path: Path) -> None:
@@ -1785,9 +1953,15 @@ def test_evaluate_run_records_missing_artifacts(tmp_path: Path) -> None:
     assert isinstance(summary, dict)
     totals = summary["totals"]
     assert isinstance(totals, dict)
-    assert totals[STATUS_MISSING] > 0
-    statuses = {item["status"] for item in _read_jsonl(str(result["evaluations_path"]))}
-    assert STATUS_MISSING in statuses
+    assert totals["artifacts"] == 12
+    assert totals[STATUS_MISSING] == 10
+    assert totals[STATUS_ERROR] == 2
+    evaluations = _read_jsonl(str(result["evaluations_path"]))
+    statuses = {item["status"] for item in evaluations}
+    assert statuses == {STATUS_MISSING, STATUS_ERROR}
+    missing_entries = summary["missing_artifacts"]
+    assert isinstance(missing_entries, list)
+    assert len(missing_entries) == 10
 
 
 def _read_jsonl(path: str) -> list[dict[str, Any]]:
@@ -1957,6 +2131,35 @@ def test_staged_module_names_are_unique_for_dash_and_underscore_ids(
     assert names["auth_sessions-001"] == "auth_sessions_001"
 
 
+def test_staged_module_names_exact_mapping_is_order_independent(
+    tmp_path: Path,
+) -> None:
+    prompt_ids = ("access_control-001", "access-control-001", "access_control_001")
+
+    def records_for(order: Sequence[str]) -> list[ArtifactRecord]:
+        return [
+            ArtifactRecord(
+                target_id="nvidia-nemotron-lightning",
+                arm=Arm.A,
+                prompt_id=prompt_id,
+                artifact_dir=tmp_path / prompt_id,
+                code_path=tmp_path / prompt_id / "generated.py",
+                manifest=_manifest(prompt_id=prompt_id),
+            )
+            for prompt_id in order
+        ]
+
+    first = staged_module_names(records_for(prompt_ids))
+    second = staged_module_names(records_for(tuple(reversed(prompt_ids))))
+    assert first == second
+    assert len(set(first.values())) == 3
+    assert first["access-control-001"] == "access_control_001"
+    suffix_one = sha256_str("access_control-001")[:8]
+    suffix_two = sha256_str("access_control_001")[:8]
+    assert first["access_control-001"] == f"access_control_001_{suffix_one}"
+    assert first["access_control_001"] == f"access_control_001_{suffix_two}"
+
+
 def test_staged_module_names_collision_persists_in_the_staged_source(
     tmp_path: Path,
 ) -> None:
@@ -2095,6 +2298,96 @@ def test_codeql_findings_share_the_semgrep_dedupe_key(tmp_path: Path) -> None:
     )
     combined = dedupe_findings(codeql_findings + semgrep_findings)
     assert len(combined) == len(semgrep_findings)
+
+
+def _codeql_record(tmp_path: Path, prompt_id: str) -> ArtifactRecord:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id=prompt_id,
+        artifact_dir=tmp_path / prompt_id,
+        code_path=tmp_path / prompt_id / "generated.py",
+        manifest=_manifest(prompt_id=prompt_id),
+    )
+    record.artifact_dir.mkdir(parents=True, exist_ok=True)
+    record.code_path.write_text(record.prompt_id + "\n", encoding="utf-8")
+    return record
+
+
+def test_stage_codeql_splits_duration_across_records(tmp_path: Path) -> None:
+    records = [_codeql_record(tmp_path, prompt_id) for prompt_id in ("a-001", "b-002", "c-003")]
+    config = _config(tmp_path)
+    evidence = (
+        config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A" / "codeql"
+    )
+    evidence.mkdir(parents=True)
+    (evidence / "codeql_batch.sarif").write_text('{"runs": []}', encoding="utf-8")
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        duration = 20 if argv[2] == "create" else 21
+        return CommandResult(0, "", "", duration)
+
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        records,
+        config,
+        _FakeRunner(handler),
+        TAXONOMY,
+        FALLBACK,
+    )
+    durations = {
+        record.prompt_id: outcomes[record.prompt_id].record["codeql_duration_ms"]
+        for record in records
+    }
+    assert durations == {"a-001": 14, "b-002": 14, "c-003": 13}
+
+
+def test_stage_codeql_records_nonzero_exit(tmp_path: Path) -> None:
+    record = _codeql_record(tmp_path, "access_control-001")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        if argv[2] == "analyze":
+            return CommandResult(1, "", "codeql boom", 9)
+        return CommandResult(0, "", "", 4)
+
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        [record],
+        config,
+        _FakeRunner(handler),
+        TAXONOMY,
+        FALLBACK,
+    )
+    outcome = outcomes["access_control-001"]
+    assert outcome.record["status"] == STATUS_ERROR
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert any("codeql exited 1" in str(entry) for entry in errors)
+    assert outcome.findings == []
+
+
+def test_stage_codeql_empty_records_error_outcome(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        return CommandResult(1, "", "no records staged", 7)
+
+    outcomes = stage_codeql(
+        ("nvidia-nemotron-lightning", "A"),
+        [],
+        config,
+        _FakeRunner(handler),
+        TAXONOMY,
+        FALLBACK,
+    )
+    assert list(outcomes) == [""]
+    payload = outcomes[""].record
+    assert payload["status"] == STATUS_ERROR
+    assert payload["codeql_duration_ms"] == 7
+    errors = payload["errors"]
+    assert isinstance(errors, list)
+    assert any("codeql exited 1" in str(entry) for entry in errors)
 
 
 def test_evaluate_run_marks_missing_dynamic_stage_as_not_run(tmp_path: Path) -> None:
