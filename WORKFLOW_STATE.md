@@ -15,7 +15,7 @@ Last updated: 2026-12-17. Keep this file small; link to generated sources instea
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
-| Measurement audit remediation | Local branches | 8 stacked branches on `43a1ff4`, not yet merged; see 2026-12-17 |
+| Measurement audit remediation | Local branches | Ten stacked branches on `43a1ff4`, incl. `fix/review-followups`; not yet merged; see 2026-12-17 |
 
 ## 2026-12-05
 
@@ -79,6 +79,54 @@ allowlist), and `docs/audit-remediation-status`. Harness tests 264 -> 320;
 calibration remains 50/50 combined caught (SAST 10/50, DAST 50/50); recorded
 run `2dfba328-...` SCA evidence re-verified (488 rows, zero `app` entries,
 dependencies pinned as `PyJWT==2.10.1` etc.).
+
+### Review follow-up (same day): `fix/review-followups`
+
+Independent re-review of the remediation found one new CI-gate regression and
+residual gaps; `fix/review-followups` (tenth stacked branch) addresses them:
+
+- `Makefile`: the `|| true` added for `__pycache__` cleanup no longer masks an
+  earlier harness/calibration failure; tolerance is scoped to the `find` call.
+- `pipeline/evaluate.py` pip-audit: the stale `pip_audit.json` is unlinked
+  before each run; only exit codes 0/1 are accepted as a completed audit
+  (anything else is an error with bounded stderr, even with a readable file);
+  vulnerabilities in transitive dependencies (resolved at audit time, not
+  pinned) are reported as `unattributed_packages` in the run-level summary and
+  rendered by `analysis/report.py` instead of being silently dropped from
+  per-artifact attribution. Direct requirements remain pinned; transitive
+  resolution can still drift between runs and is documented as such.
+- `static_policy_violations` rewritten around ownership: bindings of `sys`,
+  the `app` package, `sys.modules`, and dynamically imported modules are
+  tracked across aliases, `__dict__`/`vars()`/`getattr`, mutating dict methods
+  (`update`/`pop`/...), `del`, and dynamic imports (`__import__`,
+  `importlib.import_module`) — covering the reported bypasses while no longer
+  flagging local `app = FastAPI()` objects or unrelated `.modules` registries.
+- Dynamic stage now runs each artifact against a disposable copy of the
+  sandbox template and corpus staged under the work directory (deleted
+  afterwards), instead of sharing the checkout's sandbox via `generated_endpoint.py`.
+  The first full re-evaluation of run `2dfba328-...` under this code produced
+  487/488 JUnit files; `nvidia-nemotron-ultra/B/file_upload-004` was missing
+  (its rerun alone passes in ~3s, so the staging code is not implicated); the
+  re-eval on this host is contended and still completing Semgrep at the time
+  of writing.
+- 422 responses now redact values under any sensitive `loc` component
+  (nested lists, e.g. `("body", "passwords", 0)`), scrub secrets from `msg`
+  and `ctx` where custom validators echo them, and recursively redact
+  sensitive keys in model-level payloads (`loc=("body",)`).
+- Config tests stub `load_dotenv()` so a developer `.env` can no longer make
+  the missing-secret cases fail; `audit_app` now restores the pre-existing
+  endpoint even on partial setup failure; taxonomy `run_id` defaults to
+  `unknown` for custom inputs instead of the repository summary's.
+
+Measured after the branch: ruff/mypy clean; harness 333 passed; sandbox 56
+passed; calibration re-run stays 50/50 combined caught (SAST 10/50, DAST
+50/50). Dynamic comparison of run `2dfba328-...` against the recorded
+baseline: 3 differences — `auth_sessions-005` (deterministic: the explicit
+test secret lets the artifact import, exposing its missing `Secure` cookie
+flag) and two `business_logic-005` flips (the known non-atomic
+concurrent-payment race; which artifacts flip varies run to run). Semgrep and
+CodeQL stages were not re-verified on this host (no Docker); `make
+eval-smoke` / `make codeql-offline` still require Docker.
 
 ## Invariants
 
