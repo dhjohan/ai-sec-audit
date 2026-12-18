@@ -74,7 +74,7 @@ test: lock-env
 		&& rm -rf /tmp/sandbox_template \
 		&& cp -R /workspace/sandbox_template /tmp/sandbox_template \
 		&& rm -rf /tmp/sandbox_template/.mypy_cache /tmp/sandbox_template/.ruff_cache /tmp/sandbox_template/.pytest_cache \
-		&& find /tmp/sandbox_template -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
+		&& { find /tmp/sandbox_template -type d -name __pycache__ -exec rm -rf {} + || true; } \
 		&& PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/sandbox_template pytest -p no:cacheprovider /tmp/sandbox_template/tests -v --tb=short"
 	# Calibrate every corpus fixture (secure/vuln + the full Semgrep suite)
 	# offline. The source tree is read-only, so copy it into the /tmp tmpfs.
@@ -98,7 +98,7 @@ test: lock-env
 		&& cp -R /workspace/taxonomies /tmp/workspace/taxonomies \
 		&& cp -R /workspace/sandbox_template /tmp/workspace/sandbox_template \
 		&& rm -rf /tmp/workspace/sandbox_template/.mypy_cache /tmp/workspace/sandbox_template/.ruff_cache /tmp/workspace/sandbox_template/.pytest_cache \
-		&& find /tmp/workspace/sandbox_template -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
+		&& { find /tmp/workspace/sandbox_template -type d -name __pycache__ -exec rm -rf {} + || true; } \
 		&& cd /tmp/workspace \
 		&& HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/workspace/sandbox_template:/tmp/workspace python -m pipeline.calibrate"
 
