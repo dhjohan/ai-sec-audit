@@ -5,15 +5,22 @@ from dotenv import load_dotenv
 load_dotenv()
 
 _PLACEHOLDER_SECRET = "dev-secret-change-in-prod"
-_DEV_ENVIRONMENTS = frozenset({"dev", "test"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
+_FALSY = frozenset({"0", "false", "no", "off"})
 
 
 def _env_flag(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
         return default
-    return raw.strip().lower() in _TRUTHY
+    normalized = raw.strip().lower()
+    if normalized in _TRUTHY:
+        return True
+    if normalized in _FALSY:
+        return False
+    raise ValueError(
+        f"{name} must be one of the recognized boolean flags, got {raw!r}"
+    )
 
 
 class Settings:
@@ -31,13 +38,10 @@ class Settings:
         self._validate()
 
     def _validate(self) -> None:
-        if self.app_env in _DEV_ENVIRONMENTS:
-            return
         secret = self.secret_key.strip()
         if secret == "":
             raise ValueError(
-                f"SECRET_KEY must be set when APP_ENV is '{self.app_env}' "
-                "(dev/test do not require it)"
+                "SECRET_KEY must be set in every environment (dev/test included)"
             )
         if secret == _PLACEHOLDER_SECRET:
             raise ValueError(

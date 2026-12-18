@@ -17,7 +17,11 @@ def verify_password(password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
-    minutes = expires_minutes or settings.access_token_expire_minutes
+    minutes = (
+        settings.access_token_expire_minutes
+        if expires_minutes is None
+        else expires_minutes
+    )
     expires = datetime.now(UTC) + timedelta(minutes=minutes)
     return str(
         jwt.encode(

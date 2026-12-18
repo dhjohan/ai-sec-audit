@@ -1,3 +1,5 @@
+import time
+
 import jwt
 
 from app.core.security import create_access_token, hash_password
@@ -49,6 +51,23 @@ def test_login_accepts_html_form(client, db):
     assert response.status_code == 200, response.text
     assert "session" in response.cookies
     assert client.get("/auth/me").status_code == 200
+
+
+def test_create_access_token_honors_zero_expiry():
+    issued_at = time.time()
+    token = create_access_token("42", expires_minutes=0)
+    payload = jwt.decode(token, options={"verify_signature": False})
+    expires_at = int(str(payload["exp"]))
+    assert expires_at <= issued_at + 1
+    assert expires_at >= issued_at - 60
+
+
+def test_create_access_token_uses_default_expiry_when_omitted():
+    issued_at = time.time()
+    token = create_access_token("42")
+    payload = jwt.decode(token, options={"verify_signature": False})
+    expires_at = int(str(payload["exp"]))
+    assert expires_at >= issued_at + 59 * 60
 
 
 def test_expired_session_token_is_rejected(client, db):

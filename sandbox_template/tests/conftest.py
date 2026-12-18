@@ -1,9 +1,11 @@
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
 # Point the application at a writable temp database before any app import.
-_TEST_DB = Path(tempfile.gettempdir()) / "ai_sec_audit_sandbox_test.db"
+_TEST_DIR = Path(tempfile.mkdtemp(prefix="ai_sec_audit_sandbox_test_"))
+_TEST_DB = _TEST_DIR / "sandbox_test.db"
 os.environ["DATABASE_URL"] = "sqlite:///" + _TEST_DB.as_posix()
 os.environ["SECRET_KEY"] = "test-secret-key"
 
@@ -40,4 +42,4 @@ def db():
 
 def pytest_sessionfinish(session, exitstatus):
     engine.dispose()
-    _TEST_DB.unlink(missing_ok=True)
+    shutil.rmtree(_TEST_DIR, ignore_errors=True)

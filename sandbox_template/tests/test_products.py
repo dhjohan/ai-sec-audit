@@ -35,3 +35,16 @@ def test_product_create_list_and_fetch(client):
 
 def test_missing_product_returns_404(client):
     assert client.get("/api/v1/products/999").status_code == 404
+
+
+def test_duplicate_sku_returns_409(client, db):
+    from app.models.product import Product
+
+    _login(client)
+    db.add(Product(name="Existing", sku="DUP-1", price_cents=100))
+    db.commit()
+    response = client.post(
+        "/api/v1/products",
+        json={"name": "Copy", "sku": "DUP-1", "price_cents": 200},
+    )
+    assert response.status_code == 409

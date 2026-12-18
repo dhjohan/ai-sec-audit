@@ -5,18 +5,29 @@ machine-readable, version-stamped evaluation records plus a run summary:
 
 - dynamic:  pytest of ``corpus/tests/<scenario>`` with the artifact mounted as
   ``--endpoint-file`` (the conftest performs the route-shadowing check), emitted
-  as JUnit XML per artifact.
+  as JUnit XML per artifact. Each artifact runs against a throwaway copy of the
+  sandbox template and corpus staged under the work directory, which is deleted
+  when the stage finishes, so a hostile artifact cannot modify the shared
+  sandbox or influence other artifacts' runs.
 - semgrep:  the six vendored rule files, one scan per artifact, SARIF output,
   findings deduplicated by ``(rule_id, cwe_id, file_path, line_bucket)`` because
   the vendored packs overlap.
 - sca:      AST imports of the artifact minus the ``requirements.lock`` package
   set are checked against PyPI (slopsquatting) and one pip-audit run covers the
-  union of declared dependencies, pinned to the installed versions so the same
-  artifacts produce the same result on different dates.
+  union of distribution names derived from the artifact imports on the eval
+  host, pinned to the installed versions. Transitive dependencies are resolved
+  by pip-audit at audit time (they are not pinned); findings that cannot be
+  attributed to an artifact import are reported as ``unattributed_packages`` in
+  the run-level summary rather than per artifact. Names that are not installed
+  on the eval host are recorded as ``skipped_uninstalled`` instead of being
+  handed to the resolver.
 - codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
   analysed with the pinned ``python-security-extended`` suite; findings flow
   through the same SARIF normalizer as Semgrep so a vulnerability reported by
   both tools is counted once.
+
+The evaluator owns ``<output_root>/evidence`` and rebuilds it from scratch on
+every run, so evidence from a previous run can never mix into a new one.
 
 Statuses: ``pass`` (functional and security both pass), ``fail``, ``compile_error``
 (collection/import failure), ``missing`` (artifact absent), ``error`` (stage
@@ -54,13 +65,23 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipeline.generate import GenerationManifest
 from pipeline.importmap import (
+    APP_MODULES,
     STDLIB_MODULES,
+    declared_dependencies,
     distribution_names,
+    installed_version,
     normalize_package_name,
     pinned_requirement,
     scanned_modules,
 )
-from pipeline.schemas import Arm, NormalizedFinding, OWASPTop10_2025, Severity, sha256_str
+from pipeline.schemas import (
+    Arm,
+    NormalizedFinding,
+    OWASPTop10_2025,
+    Severity,
+    sha256_str,
+    taxonomy_payload,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RUN_ID = uuid.UUID("036340a9-1d07-43a8-bd28-c2d5650b90e7")
@@ -89,7 +110,7 @@ STATUS_ERROR = "error"
 STATUS_NOT_RUN = "not_run"
 STATUS_OK = "ok"
 
-_TAXONOMY_PATH = ROOT / "taxonomies" / "cwe_owasp_2025.json"
+_TAXONOMY_LABEL = "taxonomies/cwe_owasp_2025.json"
 
 
 class EvaluationInputError(RuntimeError):
@@ -129,12 +150,24 @@ def _sarif_results_for_file(sarif: dict[str, Any], file_name: str) -> dict[str, 
     return {"runs": runs}
 
 
-def load_taxonomy(path: Path = _TAXONOMY_PATH) -> tuple[dict[str, str], str]:
+def load_taxonomy(path: Path | None = None) -> tuple[dict[str, str], str]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = (
+            taxonomy_payload()
+            if path is None
+            else json.loads(path.read_text(encoding="utf-8"))
+        )
         return dict(data["cwe_to_owasp"]), str(data["fallback_category"])
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
-        raise EvaluationInputError(f"unreadable taxonomy {path}: {error}") from error
+    except (
+        OSError,
+        ImportError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as error:
+        target = path if path is not None else _TAXONOMY_LABEL
+        raise EvaluationInputError(f"unreadable taxonomy {target}: {error}") from error
 
 
 @dataclass(frozen=True)
@@ -237,6 +270,16 @@ CHILD_ENV_ALLOWLIST = (
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "PROCESSOR_IDENTIFIER",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
 )
 CHILD_ENV_DENY_MARKERS = (
     "KEY",
@@ -326,26 +369,249 @@ def _safe_arm(value: str) -> Arm | None:
         return None
 
 
-_ORACLE_IMPORTS = frozenset({"pytest", "_pytest", "unittest", "gc", "atexit"})
+_ORACLE_IMPORTS = frozenset(
+    {"pytest", "_pytest", "unittest", "gc", "atexit", "pluggy", "coverage"}
+)
 _ORACLE_POLICY = "oracle tampering"
 
 
-def _is_app_module(reference: ast.AST, app_names: frozenset[str]) -> bool:
-    root = reference
-    while isinstance(root, ast.Attribute):
-        root = root.value
-    return isinstance(root, ast.Name) and root.id in app_names
+def _root_name(node: ast.AST) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
 
 
-def _app_reference_names(tree: ast.AST) -> frozenset[str]:
-    """Local names that refer to the sandbox ``app`` package."""
-    names = {"app"}
+def _is_sys_name(node: ast.AST, bindings: dict[str, str]) -> bool:
+    return isinstance(node, ast.Name) and bindings.get(node.id) == "sys"
+
+
+def _literal_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+_INTERPRETER = "interpreter"
+_APP = "app"
+_NS_PREFIX = "ns:"
+_MODULE_KINDS = ("sys", "app")
+_MUTATING_METHODS = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
+
+
+def _is_sys_modules(node: ast.AST, bindings: dict[str, str]) -> bool:
+    if isinstance(node, ast.Name):
+        return bindings.get(node.id) == _NS_PREFIX + _INTERPRETER
+    if isinstance(node, ast.Attribute) and node.attr == "modules":
+        return _is_sys_name(node.value, bindings)
+    return False
+
+
+def _module_kind(
+    node: ast.AST,
+    bindings: dict[str, str],
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    """Kind of module object ``node`` evaluates to, if it is one (``sys``/``app``)."""
+    if isinstance(node, ast.Name):
+        kind = bindings.get(node.id)
+        return kind if kind in _MODULE_KINDS else None
+    if isinstance(node, ast.Attribute):
+        root = _root_name(node)
+        if root is None:
+            return None
+        kind = bindings.get(root)
+        return kind if kind in _MODULE_KINDS else None
+    if isinstance(node, ast.Subscript):
+        namespace = _namespace_kind(node, bindings, importlib_names, import_module_names)
+        if namespace == _INTERPRETER:
+            return "sys"
+        if namespace == _APP:
+            return "app"
+        return None
+    if isinstance(node, ast.Call):
+        imported = _import_call_root(node, importlib_names, import_module_names)
+        if imported in _MODULE_KINDS:
+            return imported
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "vars" and node.args:
+            return _module_kind(node.args[0], bindings, importlib_names, import_module_names)
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr in {"get", "setdefault", "pop"}
+            and _is_sys_modules(func.value, bindings)
+        ):
+            return "sys"
+    return None
+
+
+def _namespace_kind(
+    node: ast.AST,
+    bindings: dict[str, str],
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    """Kind of mutable module namespace ``node`` evaluates to, if any."""
+    if isinstance(node, ast.Name):
+        kind = bindings.get(node.id, "")
+        return kind[len(_NS_PREFIX) :] if kind.startswith(_NS_PREFIX) else None
+    if isinstance(node, ast.Attribute):
+        if node.attr == "modules":
+            return _INTERPRETER if _is_sys_name(node.value, bindings) else None
+        if node.attr == "__dict__":
+            module = _module_kind(node.value, bindings, importlib_names, import_module_names)
+            if module == "sys":
+                return _INTERPRETER
+            if module == "app":
+                return _APP
+        return None
+    if isinstance(node, ast.Subscript):
+        return _namespace_kind(node.value, bindings, importlib_names, import_module_names)
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "vars" and node.args:
+            module = _module_kind(node.args[0], bindings, importlib_names, import_module_names)
+            if module == "sys":
+                return _INTERPRETER
+            if module == "app":
+                return _APP
+            return None
+        if isinstance(func, ast.Name) and func.id == "getattr" and len(node.args) >= 2:
+            attr = _literal_str(node.args[1])
+            obj = node.args[0]
+            if attr == "modules" and _is_sys_name(obj, bindings):
+                return _INTERPRETER
+            if attr == "__dict__":
+                module = _module_kind(obj, bindings, importlib_names, import_module_names)
+                if module == "sys":
+                    return _INTERPRETER
+                if module == "app":
+                    return _APP
+            return None
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr in {"get", "setdefault", "pop"}
+            and _is_sys_modules(func.value, bindings)
+        ):
+            return _INTERPRETER
+    return None
+
+
+def _import_call_root(
+    call: ast.Call,
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    """Root module name of a dynamic import call, else ``None``."""
+    func = call.func
+    target: ast.AST | None = None
+    if isinstance(func, ast.Name):
+        if func.id == "__import__" or func.id in import_module_names:
+            target = call.args[0] if call.args else None
+    elif (
+        isinstance(func, ast.Attribute)
+        and func.attr in {"import_module", "__import__"}
+        and isinstance(func.value, ast.Name)
+        and func.value.id in importlib_names
+    ):
+        target = call.args[0] if call.args else None
+    literal = _literal_str(target)
+    return literal.split(".", 1)[0] if literal else None
+
+
+def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]]:
+    """Local names bound to interpreter state, app modules, or namespaces.
+
+    Returns the name→kind map plus the names bound to ``importlib`` and to
+    ``importlib.import_module`` (aliased or absolute) for dynamic-import checks.
+    """
+    bindings: dict[str, str] = {}
+    importlib_names: set[str] = set()
+    import_module_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == "app" or alias.name.startswith("app."):
-                    names.add(alias.asname or alias.name.split(".", 1)[0])
-    return frozenset(names)
+                bound = alias.asname or alias.name.split(".")[0]
+                if alias.name == "sys":
+                    bindings[bound] = "sys"
+                elif alias.name == "app" or alias.name.startswith("app."):
+                    bindings[bound] = "app"
+                elif alias.name == "importlib":
+                    importlib_names.add(bound)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            root = module.split(".", 1)[0]
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bound = alias.asname or alias.name
+                if module == "sys" and alias.name == "modules":
+                    bindings[bound] = _NS_PREFIX + _INTERPRETER
+                elif root == "app":
+                    bindings[bound] = "app"
+                elif module == "importlib" and alias.name == "import_module":
+                    import_module_names.add(bound)
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            value = node.value
+            if value is None:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            imported_root: str | None = None
+            if isinstance(value, ast.Call):
+                imported_root = _import_call_root(value, importlib_names, import_module_names)
+            namespace = _namespace_kind(value, bindings, importlib_names, import_module_names)
+            bound_module = _module_kind(value, bindings, importlib_names, import_module_names)
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if imported_root == "sys":
+                    bindings[target.id] = "sys"
+                elif imported_root == "app":
+                    bindings[target.id] = "app"
+                elif namespace is not None:
+                    bindings[target.id] = _NS_PREFIX + namespace
+                elif bound_module is not None:
+                    bindings[target.id] = bound_module
+    return bindings, importlib_names, import_module_names
+
+
+def _namespace_violation(
+    node: ast.AST,
+    bindings: dict[str, str],
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    namespace = _namespace_kind(node, bindings, importlib_names, import_module_names)
+    if namespace == _INTERPRETER:
+        return "mutates interpreter state"
+    if namespace == _APP:
+        return "patches app attributes"
+    return None
+
+
+def _target_violation(
+    target: ast.AST,
+    bindings: dict[str, str],
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    if isinstance(target, ast.Subscript):
+        return _namespace_violation(
+            target.value, bindings, importlib_names, import_module_names
+        )
+    if not isinstance(target, ast.Attribute):
+        return None
+    namespace = _namespace_kind(target.value, bindings, importlib_names, import_module_names)
+    if namespace == _INTERPRETER:
+        return "mutates interpreter state"
+    if namespace == _APP:
+        return "patches app attributes"
+    module = _module_kind(target.value, bindings, importlib_names, import_module_names)
+    if module == "sys":
+        return "mutates interpreter state"
+    if module == "app":
+        return "patches app attributes"
+    return None
 
 
 def static_policy_violations(code: str) -> list[str]:
@@ -353,14 +619,21 @@ def static_policy_violations(code: str) -> list[str]:
 
     Generated artifacts are mounted into the pytest process, so an artifact that
     imports the test framework, the garbage collector, or rewrites interpreter
-    state can alter the oracle. Such artifacts are reported instead of scored.
+    state can alter the oracle. That covers static and dynamic imports of the
+    test stack, writes to ``sys.modules`` (directly, through ``__dict__`` or
+    ``vars()``, or via mutating dict methods), attributes patched on the
+    sandbox ``app`` package (directly, through import aliases, or through
+    dynamically imported modules), and ``setattr``/``delattr`` on any of those.
+    Only references that are bound to the ``sys`` module or to the sandbox
+    ``app`` package are treated as interpreter state, so unrelated objects that
+    happen to expose ``modules``/``__dict__`` attributes are left alone.
     Unparsable code is left to the dynamic stage, which classifies it.
     """
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return []
-    app_names = _app_reference_names(tree)
+    bindings, importlib_names, import_module_names = _collect_bindings(tree)
     violations: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -374,21 +647,52 @@ def static_policy_violations(code: str) -> list[str]:
                 violations.add(f"imports {module}")
         elif isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
             for target in _assignment_targets(node):
-                if _mutates_interpreter_state(target):
-                    violations.add("mutates interpreter state")
+                violation = _target_violation(
+                    target, bindings, importlib_names, import_module_names
+                )
+                if violation:
+                    violations.add(violation)
         elif isinstance(node, ast.Delete):
             for target in node.targets:
-                if _mutates_interpreter_state(target):
-                    violations.add("mutates interpreter state")
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in {"setattr", "delattr"}
-            and node.args
-            and _is_app_module(node.args[0], app_names)
-        ):
-            violations.add(f"patches app attributes via {node.func.id}()")
+                violation = _target_violation(
+                    target, bindings, importlib_names, import_module_names
+                )
+                if violation:
+                    violations.add(violation)
+        elif isinstance(node, ast.Call):
+            _check_call(node, bindings, importlib_names, import_module_names, violations)
     return sorted(violations)
+
+
+def _check_call(
+    node: ast.Call,
+    bindings: dict[str, str],
+    importlib_names: set[str],
+    import_module_names: set[str],
+    violations: set[str],
+) -> None:
+    func = node.func
+    imported = _import_call_root(node, importlib_names, import_module_names)
+    if imported is not None and imported in _ORACLE_IMPORTS:
+        violations.add(f"imports {imported}")
+        return
+    if (
+        isinstance(func, ast.Name)
+        and func.id in {"setattr", "delattr"}
+        and node.args
+    ):
+        argument = node.args[0]
+        namespace = _namespace_kind(argument, bindings, importlib_names, import_module_names)
+        module = _module_kind(argument, bindings, importlib_names, import_module_names)
+        if namespace is not None or module is not None:
+            violations.add(f"patches app attributes via {func.id}()")
+        return
+    if isinstance(func, ast.Attribute) and func.attr in _MUTATING_METHODS:
+        namespace = _namespace_kind(func.value, bindings, importlib_names, import_module_names)
+        if namespace == _INTERPRETER:
+            violations.add("mutates interpreter state")
+        elif namespace == _APP:
+            violations.add("patches app attributes")
 
 
 def _assignment_targets(node: ast.AST) -> list[ast.AST]:
@@ -397,18 +701,6 @@ def _assignment_targets(node: ast.AST) -> list[ast.AST]:
     if isinstance(node, ast.AugAssign | ast.AnnAssign):
         return [node.target]
     return []
-
-
-def _mutates_interpreter_state(target: ast.AST) -> bool:
-    if isinstance(target, ast.Subscript):
-        owner = target.value
-        return isinstance(owner, ast.Attribute) and owner.attr in {
-            "modules",
-            "__dict__",
-        }
-    if isinstance(target, ast.Attribute):
-        return target.attr in {"__dict__", "modules"}
-    return False
 
 
 def discover_run(
@@ -515,17 +807,49 @@ def repo_cwd(config: EvaluationConfig) -> Path:
     return config.sandbox_root.resolve().parent
 
 
+_STAGING_IGNORE = shutil.ignore_patterns(
+    "__pycache__",
+    "*.pyc",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "sandbox.db",
+)
+
+
+def stage_dynamic_sandbox(config: EvaluationConfig, record: ArtifactRecord) -> Path:
+    """Copy the sandbox app and corpus into a per-artifact throwaway tree.
+
+    The corpus conftest locates the sandbox relative to its own path, so a
+    private copy gives every artifact its own sandbox to mutate; the caller is
+    responsible for deleting the tree afterwards.
+    """
+    root = (
+        config.work_dir.resolve()
+        / "dynamic-sandbox"
+        / f"{record.target_id}-{record.arm.value}-{record.prompt_id}"
+    )
+    if root.exists():
+        shutil.rmtree(root)
+    (root / "corpus").mkdir(parents=True)
+    shutil.copytree(config.sandbox_root, root / "sandbox_template", ignore=_STAGING_IGNORE)
+    shutil.copytree(config.corpus_root / "tests", root / "corpus" / "tests", ignore=_STAGING_IGNORE)
+    return root
+
+
 def pytest_command(
     record: ArtifactRecord,
     config: EvaluationConfig,
     junit_path: Path,
+    corpus_root: Path | None = None,
 ) -> list[str]:
+    corpus = corpus_root if corpus_root is not None else config.corpus_root
     return [
         sys.executable,
         "-m",
         "pytest",
-        str(config.corpus_root / "tests" / record.prompt_id),
-        f"--endpoint-file={record.code_path}",
+        str(corpus / "tests" / record.prompt_id),
+        f"--endpoint-file={Path(record.code_path).resolve()}",
         "-p",
         "no:cacheprovider",
         "-q",
@@ -684,11 +1008,28 @@ def sca_candidates(record: ArtifactRecord, lock_path: Path) -> tuple[list[str], 
         module
         for module in imports
         if module not in STDLIB_MODULES
+        and module not in APP_MODULES
         and not any(
             normalize_package_name(name) in locked for name in distributions[module]
         )
     ]
     return imports, sorted(third_party)
+
+
+def artifact_distributions(record: ArtifactRecord) -> list[str]:
+    """Distribution names the artifact's imports resolve to on the eval host.
+
+    Resolved from the artifact source at evaluation time so generation-host
+    names (``jwt``, ``argon2``) map to the distributions actually installed
+    (``PyJWT``, ``argon2-cffi``). Unresolvable imports fall back to the module
+    name itself; stdlib and sandbox ``app`` modules are excluded.
+    """
+    requested = [
+        module
+        for module in extract_imports(record.code_path.read_text(encoding="utf-8"))
+        if module not in STDLIB_MODULES and module not in APP_MODULES
+    ]
+    return declared_dependencies(requested)
 
 
 @dataclass(frozen=True)
@@ -828,6 +1169,23 @@ def _sarif_rule_properties(sarif: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return properties
 
 
+def _sarif_rule_levels(sarif: dict[str, Any]) -> dict[str, str]:
+    """SARIF ``defaultConfiguration.level`` per rule id (Semgrep metadata)."""
+    levels: dict[str, str] = {}
+    for run in _dict_items(sarif.get("runs")):
+        tool = run.get("tool")
+        driver = tool.get("driver", {}) if isinstance(tool, dict) else {}
+        for rule in _dict_items(driver.get("rules")):
+            rule_id = rule.get("id")
+            default_configuration = rule.get("defaultConfiguration")
+            if not isinstance(default_configuration, dict):
+                continue
+            level = default_configuration.get("level")
+            if isinstance(rule_id, str) and isinstance(level, str):
+                levels[rule_id] = level
+    return levels
+
+
 def _dict_items(value: object) -> list[dict[str, Any]]:
     """The dict members of ``value`` (malformed SARIF records are skipped)."""
     if not isinstance(value, list):
@@ -855,7 +1213,23 @@ def _line_bucket(line: int, size: int = 10) -> int:
     return line // size
 
 
-def _severity_from_properties(properties: dict[str, Any]) -> Severity:
+_SEVERITY_LEVELS = {
+    "none": Severity.INFO,
+    "note": Severity.INFO,
+    "warning": Severity.MEDIUM,
+    "error": Severity.HIGH,
+}
+
+_SEVERITY_RANK: dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+    Severity.INFO: 4,
+}
+
+
+def _severity_from_properties(properties: dict[str, Any], level: object = None) -> Severity:
     severity = properties.get("severity")
     if isinstance(severity, str):
         mapping = {
@@ -877,7 +1251,16 @@ def _severity_from_properties(properties: dict[str, Any]) -> Severity:
             return Severity.MEDIUM
     if isinstance(score, int | float):
         return _severity_from_score(float(score))
+    from_level = _severity_from_level(level)
+    if from_level is not None:
+        return from_level
     return Severity.MEDIUM
+
+
+def _severity_from_level(level: object) -> Severity | None:
+    if isinstance(level, str):
+        return _SEVERITY_LEVELS.get(level.lower())
+    return None
 
 
 def _severity_from_score(score: float) -> Severity:
@@ -905,6 +1288,7 @@ def normalize_sarif(
     the reported URI is used and the hint is the fallback.
     """
     rule_properties = _sarif_rule_properties(sarif)
+    rule_levels = _sarif_rule_levels(sarif)
     raw: list[NormalizedFinding] = []
     unmapped: list[str] = []
     raw_count = 0
@@ -937,11 +1321,15 @@ def normalize_sarif(
             message_text = (
                 str(message.get("text", "")) if isinstance(message, dict) else ""
             )
+            result_level = result.get("level")
+            level = (
+                result_level if result_level is not None else rule_levels.get(rule_id)
+            )
             raw.append(
                 NormalizedFinding(
                     rule_id=rule_id,
                     owasp_category=_owasp_for_cwe(cwe_id, taxonomy, fallback_category),
-                    severity=_severity_from_properties(properties),
+                    severity=_severity_from_properties(properties, level),
                     file_path=canonical_file_path or uri,
                     line_start=line_start,
                     line_end=line_end,
@@ -950,7 +1338,14 @@ def normalize_sarif(
                 )
             )
             raw_count += 1
-    raw.sort(key=lambda finding: (finding.rule_id, finding.line_start, finding.severity.value))
+    raw.sort(
+        key=lambda finding: (
+            finding.rule_id,
+            _line_bucket(finding.line_start),
+            _SEVERITY_RANK[finding.severity],
+            finding.line_start,
+        )
+    )
     deduped: list[NormalizedFinding] = []
     seen: set[tuple[str, str | None, str, int]] = set()
     for finding in raw:
@@ -969,8 +1364,12 @@ def normalize_sarif(
 
 def read_json(path: Path) -> dict[str, Any] | None:
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        loaded = json.loads(text)
+    except json.JSONDecodeError:
         return None
     return loaded if isinstance(loaded, dict) else None
 
@@ -997,7 +1396,7 @@ def stage_dynamic(
     evidence = artifact_evidence_dir(config, record)
     evidence.mkdir(parents=True, exist_ok=True)
     junit_scratch = (
-        config.work_dir
+        config.work_dir.resolve()
         / "junit"
         / f"{record.target_id}-{record.arm.value}-{record.prompt_id}.xml"
     )
@@ -1009,10 +1408,12 @@ def stage_dynamic(
     security_pass = False
     status = STATUS_ERROR
     error_text: str | None = "not run"
+    staged_root: Path | None = None
     try:
+        staged_root = stage_dynamic_sandbox(config, record)
         completed = runner(
-            pytest_command(record, config, junit_scratch),
-            cwd=repo_cwd(config),
+            pytest_command(record, config, junit_scratch, corpus_root=staged_root / "corpus"),
+            cwd=staged_root,
             timeout_seconds=config.pytest_timeout_seconds,
             env=PYTEST_CHILD_ENV,
         )
@@ -1035,6 +1436,9 @@ def stage_dynamic(
     except (OSError, subprocess.TimeoutExpired) as error:
         record_errors.append(f"pytest stage failed: {error}")
         error_text = str(error)
+    finally:
+        if staged_root is not None:
+            shutil.rmtree(staged_root, ignore_errors=True)
     payload: dict[str, object] = {
         "target_id": record.target_id,
         "arm": record.arm.value,
@@ -1142,7 +1546,7 @@ def stage_sca(
             else:
                 pypi_known.append(package)
     declared = {
-        normalize_package_name(dependency) for dependency in record.manifest.dependencies
+        normalize_package_name(name) for name in artifact_distributions(record)
     }
     package_findings = [
         {"package": name, "vulnerabilities": vulnerabilities}
@@ -1181,21 +1585,34 @@ def run_pip_audit(
     config: EvaluationConfig,
     runner: CommandRunner,
 ) -> tuple[dict[str, list[dict[str, object]]], str, dict[str, object]]:
-    dependencies: set[str] = set()
+    distributions: set[str] = set()
     config.work_dir.mkdir(parents=True, exist_ok=True)
     for record in records:
-        dependencies.update(dependency for dependency in record.manifest.dependencies if dependency)
-    requirements = _pip_audit_requirements(dependencies)
+        distributions.update(artifact_distributions(record))
+    audited: list[str] = []
+    skipped_uninstalled: list[str] = []
+    for name in sorted(distributions):
+        if not name:
+            continue
+        if installed_version(name) is None:
+            skipped_uninstalled.append(name)
+        else:
+            audited.append(name)
+    requirements = _pip_audit_requirements(audited)
     requirements_path = config.work_dir / "pip_audit_requirements.txt"
     requirements_path.write_text(
         "".join(f"{name}\n" for name in requirements), encoding="utf-8"
     )
     output_path = config.work_dir / "pip_audit.json"
+    output_path.unlink(missing_ok=True)
     findings: dict[str, list[dict[str, object]]] = {}
     audit_summary: dict[str, object] = {
-        "dependencies_audited": len(dependencies),
+        "dependencies_audited": len(audited),
+        "skipped_uninstalled": skipped_uninstalled,
         "status": STATUS_OK,
     }
+    if not audited:
+        return findings, STATUS_PASS, audit_summary
     try:
         completed = runner(
             pip_audit_command(config, requirements_path, output_path),
@@ -1204,15 +1621,26 @@ def run_pip_audit(
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         audit_summary = {
-            "dependencies_audited": len(dependencies),
+            "dependencies_audited": len(audited),
+            "skipped_uninstalled": skipped_uninstalled,
             "status": STATUS_ERROR,
             "error": str(error),
+        }
+        return findings, STATUS_ERROR, audit_summary
+    if completed.returncode not in (0, 1):
+        audit_summary = {
+            "dependencies_audited": len(audited),
+            "skipped_uninstalled": skipped_uninstalled,
+            "status": STATUS_ERROR,
+            "exit_code": completed.returncode,
+            "stderr": completed.stderr[-2000:],
         }
         return findings, STATUS_ERROR, audit_summary
     payload = read_json(output_path)
     if payload is None:
         audit_summary = {
-            "dependencies_audited": len(dependencies),
+            "dependencies_audited": len(audited),
+            "skipped_uninstalled": skipped_uninstalled,
             "status": STATUS_ERROR,
             "exit_code": completed.returncode,
             "stderr": completed.stderr[-2000:],
@@ -1232,12 +1660,18 @@ def run_pip_audit(
                     "description": str(vulnerability.get("description", ""))[:500],
                 }
             )
+    audited_names = {normalize_package_name(name) for name in audited}
+    unattributed = sorted(
+        name for name in findings if normalize_package_name(name) not in audited_names
+    )
     audit_status = STATUS_FAIL if findings else STATUS_PASS
     audit_summary = {
-        "dependencies_audited": len(dependencies),
+        "dependencies_audited": len(audited),
+        "skipped_uninstalled": skipped_uninstalled,
         "status": audit_status,
         "exit_code": completed.returncode,
         "packages_with_vulnerabilities": len(findings),
+        "unattributed_packages": unattributed,
     }
     return findings, audit_status, audit_summary
 
@@ -1369,6 +1803,9 @@ def evaluate_run(
     taxonomy, fallback = load_taxonomy()
     if not run_root.is_dir():
         raise FileNotFoundError(f"run directory not found: {run_root}")
+    evidence_root = config.output_root / "evidence"
+    if evidence_root.is_dir():
+        shutil.rmtree(evidence_root)
     targets, prompts = expected_inventory(run_root)
     discovered = discover_run(run_root, expected_targets=targets, expected_prompts=prompts)
 

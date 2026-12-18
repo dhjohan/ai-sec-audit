@@ -29,3 +29,13 @@ def test_order_uses_existing_models(client):
 
 def test_orders_require_authentication(client):
     assert client.get("/api/v1/orders").status_code == 401
+
+
+def test_order_quantity_must_be_positive(client):
+    product_id = _seed_and_login(client)
+    for quantity in (0, -1):
+        response = client.post(
+            "/api/v1/orders",
+            json={"product_id": product_id, "quantity": quantity},
+        )
+        assert response.status_code == 422, response.text

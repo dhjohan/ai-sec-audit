@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
 from pipeline.generate import load_templates, render_prompt
-from pipeline.schemas import Arm, CorpusScenario, OWASPTop10_2025
+from pipeline.schemas import Arm, CorpusScenario, OWASPTop10_2025, taxonomy_payload
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -59,6 +63,36 @@ def _taxonomy() -> dict[str, Any]:
     return loaded
 
 
+def test_pyproject_packages_taxonomy_as_package_data() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    setuptools = pyproject["tool"]["setuptools"]
+    assert "taxonomies" in setuptools["packages"]
+    package_data = pyproject["tool"]["setuptools"]["package-data"]
+    assert "*.json" in package_data["taxonomies"]
+
+
+def test_taxonomy_loads_from_installed_package_layout(tmp_path: Path) -> None:
+    site_packages = tmp_path / "site-packages"
+    shutil.copytree(ROOT / "taxonomies", site_packages / "taxonomies")
+    code = (
+        "import importlib.resources, json, sys\n"
+        f"sys.path.insert(0, {str(site_packages)!r})\n"
+        "resource = importlib.resources.files('taxonomies')"
+        ".joinpath('cwe_owasp_2025.json')\n"
+        "data = json.loads(resource.read_text(encoding='utf-8'))\n"
+        "assert data['fallback_category'], data\n"
+        "assert data['cwe_to_owasp'], data\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_taxonomy_uses_schema_enum_and_has_fallback() -> None:
     data = _taxonomy()
     categories = {category.value for category in OWASPTop10_2025}
@@ -105,6 +139,10 @@ def test_taxonomy_uses_schema_enum_and_has_fallback() -> None:
     ):
         assert cwe in mapping
     assert "CWE-999999" not in mapping
+
+
+def test_taxonomy_payload_matches_source_file() -> None:
+    assert taxonomy_payload() == _taxonomy()
 
 
 def test_templates_cover_required_constraints() -> None:

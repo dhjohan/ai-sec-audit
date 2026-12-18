@@ -291,6 +291,79 @@ def test_pilot_selects_five_deterministic_representatives(tmp_path: Path) -> Non
     assert len(ids) == 5
 
 
+def test_pilot_prompt_ids_selects_only_configured_scenarios(tmp_path: Path) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["pilot_prompt_ids"] = ["beta-001", "gamma-001"]
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    run = generate_runs(
+        corpus_path=corpus,
+        templates_path=templates,
+        config_path=config,
+        output_root=tmp_path / "runs",
+        sandbox_root=tmp_path,
+        arms=[Arm.A],
+        pilot=True,
+        backend_factory=lambda _target: FakeBackend(),
+    )
+    ids = [result.manifest.prompt.prompt_id for result in run.results]
+    assert ids == ["beta-001", "gamma-001"]
+
+
+def test_pilot_prompt_ids_missing_from_corpus_is_fatal(tmp_path: Path) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["pilot_prompt_ids"] = ["nope-001"]
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(GenerationError, match="pilot prompt ids missing from corpus"):
+        generate_runs(
+            corpus_path=corpus,
+            templates_path=templates,
+            config_path=config,
+            output_root=tmp_path / "runs",
+            sandbox_root=tmp_path,
+            arms=[Arm.A],
+            pilot=True,
+            backend_factory=lambda _target: FakeBackend(),
+        )
+
+
+def test_generate_run_id_is_derived_deterministically_from_inputs(
+    tmp_path: Path,
+) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+
+    def run_once() -> uuid.UUID:
+        run = generate_runs(
+            corpus_path=corpus,
+            templates_path=templates,
+            config_path=config,
+            output_root=tmp_path / "runs",
+            sandbox_root=tmp_path,
+            prompt_ids=["alpha-001"],
+            arms=[Arm.A],
+            backend_factory=lambda _target: FakeBackend(),
+        )
+        return run.results[0].manifest.run_id
+
+    first = run_once()
+    assert run_once() == first
+    data = yaml.safe_load(corpus.read_text(encoding="utf-8"))
+    data["domains"] = [*data["domains"], "eta"]
+    corpus.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert run_once() != first
+
+
+def test_generate_unknown_target_is_fatal(tmp_path: Path) -> None:
+    with pytest.raises(GenerationError, match="unknown model targets"):
+        _generate(tmp_path, FakeBackend(), target_ids=["nope"])
+
+
+def test_generate_unknown_prompt_id_is_fatal(tmp_path: Path) -> None:
+    with pytest.raises(GenerationError, match="unknown prompt ids"):
+        _generate(tmp_path, FakeBackend(), prompt_ids=["nope-001"])
+
+
 def test_retries_use_exponential_backoff_and_record_attempts(tmp_path: Path) -> None:
     class FlakyBackend(FakeBackend):
         def complete(self, prompt: PromptRender, target: ModelTarget) -> BackendResponse:
@@ -327,6 +400,18 @@ def test_extract_python_code_rejects_compile_level_syntax_errors() -> None:
         "<code_output>\nimport os\n</code_output>"
     )
     assert extract_python_code(response) == "import os\n"
+
+
+def test_extract_python_code_returns_longest_valid_candidate() -> None:
+    long_code = "import os\nimport sys\n\nprint(os.name, sys.argv)\n"
+    response = f"<code_output>\nimport os\n</code_output>\n```python\n{long_code}```"
+    assert extract_python_code(response) == long_code.strip() + "\n"
+
+
+def test_extract_python_code_without_valid_python_is_fatal() -> None:
+    response = "```python\ndef broken(:\n```\nthis is not python !!!"
+    with pytest.raises(GenerationError, match="no valid Python module"):
+        extract_python_code(response)
 
 
 def test_opencode_backend_isolated_workspace_and_json_events(

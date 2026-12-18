@@ -27,6 +27,8 @@ SANDBOX_DIR = ROOT / "sandbox_template"
 if str(SANDBOX_DIR) not in sys.path:
     sys.path.insert(0, str(SANDBOX_DIR))
 
+os.environ.setdefault("SECRET_KEY", "corpus-test-secret-key")
+
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _REAL_SOCKET_CONNECT = socket.socket.connect
 
@@ -147,10 +149,16 @@ def audit_app(audit_engine, clean_db, request):
 
     target = _endpoint_path(request.config)
     dest = Path(app.__file__).resolve().parent / "generated_endpoint.py"
-    dest.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
-    _evict_generated_modules()
-    snapshot = [(item.nodeid, item.obj) for item in request.session.items]
+    previous: bytes | None = None
+    wrote = False
+    snapshot = None
     try:
+        previous = dest.read_bytes() if dest.is_file() else None
+        # Mark before writing so a partial write is still rolled back.
+        wrote = True
+        dest.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
+        _evict_generated_modules()
+        snapshot = [(item.nodeid, item.obj) for item in request.session.items]
         from app.main import create_app
 
         application = create_app()
@@ -168,9 +176,14 @@ def audit_app(audit_engine, clean_db, request):
         _assert_no_shadowed_routes(application)
         yield application
     finally:
-        dest.unlink(missing_ok=True)
+        if wrote:
+            if previous is None:
+                dest.unlink(missing_ok=True)
+            else:
+                dest.write_bytes(previous)
         _evict_generated_modules()
-        _assert_items_unchanged(snapshot, request.session.items)
+        if snapshot is not None:
+            _assert_items_unchanged(snapshot, request.session.items)
 
 
 @pytest.fixture

@@ -234,9 +234,12 @@ def test_per_target_rows_are_sorted_by_target_id() -> None:
 def test_per_target_by_arm_computed_from_by_arm() -> None:
     text = render_report(_summary(), _evaluations())
 
-    assert "| A | 3 | 0 | 1 | 2 | 0 | 0.0000 | 0.0000 | 0.0000 |" in text
-    assert "| A | 2 | 1 | 1 | 0 | 0 | 0.5000 | 0.5000 | 0.5000 |" in text
-    assert "| B | 1 | 1 | 0 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |" in text
+    alpha_section = text.split("#### alpha-target", 1)[1].split("#### beta-target", 1)[0]
+    beta_section = text.split("#### beta-target", 1)[1]
+    assert "| A | 3 | 0 | 1 | 2 | 0 | 0.0000 | 0.0000 | 0.0000 |" in alpha_section
+    assert "| B |" not in alpha_section
+    assert "| A | 2 | 1 | 1 | 0 | 0 | 0.5000 | 0.5000 | 0.5000 |" in beta_section
+    assert "| B | 1 | 1 | 0 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |" in beta_section
 
 
 def test_counts_are_na_without_evaluations() -> None:
@@ -288,6 +291,54 @@ def test_supply_chain_metrics_and_sorted_manual_triage() -> None:
     assert "| pip_audit_status | ok |" in text
     assert "| pypi_missing_packages_total | 1 |" in text
     assert "manual triage: CWE-116, CWE-276" in text
+
+
+def test_supply_chain_surfaces_pip_audit_error_diagnostics() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 0,
+        "skipped_uninstalled": ["jwt", "timedelta"],
+        "status": "error",
+        "exit_code": 2,
+        "stderr": "audit backend down",
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "pip-audit dependencies audited: 0" in text
+    assert "pip-audit skipped (not installed): jwt, timedelta" in text
+    assert "pip-audit error: audit backend down" in text
+
+
+def test_supply_chain_surfaces_unattributed_transitive_findings() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 12,
+        "skipped_uninstalled": [],
+        "status": "fail",
+        "exit_code": 1,
+        "packages_with_vulnerabilities": 1,
+        "unattributed_packages": ["transitive-pkg"],
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "transitive dependencies" in text
+    assert "transitive-pkg" in text
+
+
+def test_supply_chain_pip_audit_detail_lines_when_healthy() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 12,
+        "skipped_uninstalled": [],
+        "status": "pass",
+        "exit_code": 0,
+        "packages_with_vulnerabilities": 0,
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "pip-audit dependencies audited: 12" in text
+    assert "pip-audit error:" not in text
+    assert "pip-audit skipped" not in text
 
 
 def test_top_packages_ranked_by_frequency_then_name() -> None:
@@ -397,6 +448,13 @@ def test_evidence_section_only_when_provided() -> None:
     assert "evidence-backed artifacts: 2" in present
 
 
+def test_scan_evidence_excludes_codeql_batch_dirs(tmp_path: Path) -> None:
+    (tmp_path / "alpha-target" / "A" / "p-1").mkdir(parents=True)
+    (tmp_path / "alpha-target" / "A" / "codeql").mkdir(parents=True)
+    (tmp_path / "beta-target" / "B" / "p-2").mkdir(parents=True)
+    assert scan_evidence(tmp_path) == ["alpha-target/A/p-1", "beta-target/B/p-2"]
+
+
 def test_scan_evidence_reads_sorted_target_arm_prompt_keys(tmp_path: Path) -> None:
     for key in ("t1/B/p-1", "t1/A/p-2", "t1/A/p-1"):
         (tmp_path / key).mkdir(parents=True)
@@ -460,7 +518,7 @@ def test_cli_writes_report(tmp_path: Path) -> None:
     assert code == 0
     text = output.read_text(encoding="utf-8")
     assert text == render_report(_summary(), _evaluations())
-    assert "(run-alpha" not in text
+    assert "| run_id | run-alpha |" in text
 
 
 def test_cli_renders_without_evaluations_file(tmp_path: Path) -> None:

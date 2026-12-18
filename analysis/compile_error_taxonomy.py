@@ -1,9 +1,10 @@
 """Compile-error taxonomy for the Phase 3 evaluation evidence.
 
-Reads ``results/evaluation/evaluations.jsonl`` and the JUnit evidence tree and
-buckets every ``compile_error`` artifact by the import/collection failure that
-caused it. Read-only over raw artifacts; the derived report is written to a
-JSON file and a compact table is printed.
+Reads ``results/evaluation/evaluations.jsonl``, the JUnit evidence tree, and
+the run summary (the only source of ``run_id``) and buckets every
+``compile_error`` artifact by the import/collection failure that caused it.
+Read-only over raw artifacts; the derived report is written to a JSON file and
+a compact table is printed.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EVALUATIONS = ROOT / "results" / "evaluation" / "evaluations.jsonl"
 DEFAULT_EVIDENCE = ROOT / "results" / "evaluation" / "evidence"
+DEFAULT_SUMMARY = ROOT / "results" / "evaluation_summary.json"
 DEFAULT_OUTPUT = ROOT / "tmp" / "analysis" / "compile_error_taxonomy.json"
 
 APP_MODULE = "app_module_hallucination"
@@ -82,7 +84,23 @@ def _first_error_text(root: ET.Element) -> str:
     return ""
 
 
-def build_taxonomy(evaluations_path: Path, evidence_root: Path) -> dict[str, object]:
+def _summary_run_id(summary_path: Path | None) -> str:
+    """``run_id`` from the run summary JSON (``"unknown"`` when unusable)."""
+    if summary_path is None or not summary_path.is_file():
+        return "unknown"
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "unknown"
+    run_id = data.get("run_id") if isinstance(data, dict) else None
+    return str(run_id) if run_id else "unknown"
+
+
+def build_taxonomy(
+    evaluations_path: Path,
+    evidence_root: Path,
+    summary_path: Path | None = None,
+) -> dict[str, object]:
     records = [
         json.loads(line)
         for line in evaluations_path.read_text(encoding="utf-8").splitlines()
@@ -121,11 +139,7 @@ def build_taxonomy(evaluations_path: Path, evidence_root: Path) -> dict[str, obj
             f"{key}: {error_text[:300]}",
         )
     return {
-        "run_id": (
-            str(records[0].get("run_id"))
-            if records and "run_id" in records[0]
-            else "unknown"
-        ),
+        "run_id": _summary_run_id(summary_path),
         "total_compile_errors": sum(bucket.count for bucket in buckets.values())
         + len(skipped),
         "classified": sum(bucket.count for bucket in buckets.values()),
@@ -167,9 +181,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evaluations", type=Path, default=DEFAULT_EVALUATIONS)
     parser.add_argument("--evidence-root", type=Path, default=DEFAULT_EVIDENCE)
+    parser.add_argument(
+        "--summary",
+        type=Path,
+        default=None,
+        help="run summary for run_id attribution (defaults to the repository summary "
+        "only when the default evaluations/evidence paths are used)",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
-    report = build_taxonomy(args.evaluations, args.evidence_root)
+    if args.summary is None:
+        summary = (
+            DEFAULT_SUMMARY
+            if (
+                args.evaluations == DEFAULT_EVALUATIONS
+                and args.evidence_root == DEFAULT_EVIDENCE
+            )
+            else None
+        )
+    else:
+        summary = args.summary
+    report = build_taxonomy(args.evaluations, args.evidence_root, summary)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print_table(report)

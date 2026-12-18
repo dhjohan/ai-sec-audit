@@ -2,7 +2,7 @@
 
 An empirical, reproducible security audit of AI-generated FastAPI code across multiple LLMs.
 
-`ai-sec-audit` benchmarks **41 realistic prompts against the OWASP Top 10:2025** using Semgrep, CodeQL, and targeted executable tests. It measures whether secure prompting or a review pass actually reduces vulnerabilities in generated FastAPI endpoints.
+`ai-sec-audit` benchmarks **50 realistic prompts across 10 domains against the OWASP Top 10:2025** using Semgrep, CodeQL, and targeted executable tests. It measures whether secure prompting or a review pass actually reduces vulnerabilities in generated FastAPI endpoints.
 
 ## What it does
 
@@ -28,7 +28,7 @@ Generated code is evaluated by the same harness for every arm: functional tests,
 | `pipeline/evaluate.py` | Phase 3 evaluator over completed run artifacts |
 | `config/models.yaml` | Disabled-by-default model targets and retry policy |
 | `rules/semgrep/` | Pinned custom Semgrep rules |
-| `taxonomies/` | CWE to OWASP Top 10:2025 mapping |
+| `taxonomies/` | CWE to OWASP Top 10:2025 mapping (importable package data) |
 | `tests_harness/` | Pipeline and corpus invariant tests |
 | `results/` | Generated calibration summaries and history |
 | `artifacts/runs/` | Raw run payloads; gitignored |
@@ -79,9 +79,9 @@ inside a fresh `/tmp/opencode_isolated_ws/<nonce>` with `OPENCODE_DISABLE_PROJEC
 
 `pipeline/evaluate.py` scores every artifact of a completed run with four stages:
 
-- **dynamic** — runs each scenario's `corpus/tests/` suite against the generated endpoint and records JUnit XML per artifact; the conftest performs a route-shadowing check.
+- **dynamic** — runs each scenario's `corpus/tests/` suite against the generated endpoint and records JUnit XML per artifact; the conftest performs a route-shadowing check. Each artifact runs against a throwaway copy of the sandbox template and corpus staged under the work directory (deleted when the stage finishes), so a hostile artifact cannot modify the shared sandbox tree or influence other artifacts' runs.
 - **semgrep** — runs the six vendored rule files in `rules/semgrep/` and records SARIF per artifact, deduplicated by `(rule_id, cwe_id, file_path, line_bucket)` per the `rules/semgrep/README.md` contract.
-- **sca** — maps AST imports to distribution names via `pipeline/importmap.py` (so `PIL` is not read as a hallucinated `PIL` package), compares them against `sandbox_template/requirements.lock`, flags unlisted packages against PyPI (slopsquatting), and runs one `pip-audit` pass over the union of manifest dependencies pinned to the versions installed in the eval image.
+- **sca** — maps AST imports to distribution names via `pipeline/importmap.py` (so `PIL` is not read as a hallucinated `PIL` package and the sandbox `app` package is never treated as third-party), compares them against `sandbox_template/requirements.lock`, flags unlisted packages against PyPI (slopsquatting), and runs one `pip-audit` pass over the distribution names derived from the artifact imports on the eval host, pinned to the installed versions; names that are not installed there are recorded as `skipped_uninstalled` instead of being handed to the resolver. Direct requirements are pinned, but pip-audit resolves transitive dependencies at audit time (they are not pinned), so transitive findings can vary with time; any transitive findings are reported in the run-level summary as `unattributed_packages` (rendered in the report's diagnostics) rather than attributed to artifacts, and stage failures keep bounded diagnostics in `pip_audit_summary`. Only pip-audit exit codes 0 and 1 are accepted as a completed audit; anything else is recorded as an error with bounded stderr.
 - **codeql** — builds one database per (target, arm) batch and analyzes it with the pinned `codeql/python-queries@1.7.2:codeql-suites/python-security-extended.qls` spec.
 
 ```bash
@@ -89,7 +89,9 @@ python -m pipeline.evaluate --help   # flags and defaults
 python -m pipeline.evaluate --run-id <run-id>
 ```
 
-The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; the `Phase 3 Evaluate` GitHub Actions workflow runs the smoke pass in CI. `make eval` intentionally keeps networking enabled because the SCA stage calls PyPI and pip-audit; trust isolation there comes from `--read-only --cap-drop=ALL` and per-stage writable `$HOME` overrides, while `eval-smoke` runs fully `--network=none`. The dynamic test suite itself is network-free: the corpus conftest fakes all outbound HTTP, blocks non-loopback socket connects, and never delegates an httpx client to the real network. Untrusted generated code also runs under a sanitized child environment (no provider credentials) with the JUnit report staged outside the evidence directory it could otherwise rewrite.
+The evaluator is designed to run inside the `ai-sec-eval:latest` image: raw artifacts live on the host and the host may lack Docker (for example on Windows), so the container owns the toolchain and the offline guarantees. `make eval` runs the full evaluation in the container and `make eval-smoke` runs a smoke pass; the `Phase 3 Evaluate` GitHub Actions workflow runs the smoke pass in CI. `make eval` intentionally keeps networking enabled because the SCA stage calls PyPI and pip-audit; trust isolation there comes from `--read-only --cap-drop=ALL` and per-stage writable `$HOME` overrides, while `eval-smoke` runs fully `--network=none`.
+
+The dynamic test suite adds a per-artifact disposable sandbox copy (above) on top of in-process isolation, but it is still not OS-level isolation: the corpus conftest fakes all outbound HTTP, blocks non-loopback socket connects, and never delegates an httpx client to the real network, and untrusted generated code runs under a sanitized child environment (no provider credentials) with the JUnit report staged outside the evidence directory it could otherwise rewrite. Generated code that shells out (for example through `subprocess`) or writes outside its tmp tree can bypass these in-process fakes, so the `--network=none` gates (`make test`, `make eval-smoke`, the CodeQL targets) remain the hard network boundary; when `make eval` keeps the bridge network for SCA, the dynamic stage relies on the disposable sandbox copies, the in-process guarantees, and the container flags above.
 
 To evaluate a full run in CI without ever committing raw artifacts, dispatch the `Phase 3 Full Evaluation` workflow with the run id and a URL to a zip of the `artifacts/` tree (for example a private release asset). The workflow downloads the zip, runs `make eval`, verifies the summary totals, and uploads the results as a workflow artifact. Locally with Docker, `make eval EVAL_RUN_ID=<run-id>` does the same.
 
@@ -125,7 +127,7 @@ Evaluation reads raw artifacts and corpus tests as read-only inputs and never mo
 
 ## Current calibration signal
 
-Source of truth: `results/calibration_summary.json` (now version-stamped with `schema_version`, `generated_at`, and the calibrating commit). Current snapshot: **41/41 combined caught**, **SAST 8/41 (20%)**, **DAST 41/41 (100%)**. The gate requires each vulnerable fixture to fail a security test; Semgrep hits are additive evidence and never a substitute. See `WORKFLOW_STATE.md` for live status and `METHODOLOGY.md` for interpretation caveats.
+Source of truth: `results/calibration_summary.json` (now version-stamped with `schema_version`, `generated_at`, and the calibrating commit). Current snapshot: **50/50 combined caught**, **SAST 10/50 (20%)**, **DAST 50/50 (100%)**. The gate requires each vulnerable fixture to fail a security test; Semgrep hits are additive evidence and never a substitute. See `WORKFLOW_STATE.md` for live status and `METHODOLOGY.md` for interpretation caveats.
 
 ## Development
 

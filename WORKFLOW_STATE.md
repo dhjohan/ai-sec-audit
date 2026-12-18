@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-11. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-18. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -13,8 +13,9 @@ Last updated: 2026-12-11. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
+| Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-â€¦` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
+| Measurement audit remediation | Local branches | Ten stacked branches on `43a1ff4`, incl. `fix/review-followups`; not yet merged; see 2026-12-17 |
 
 ## 2026-12-05
 
@@ -38,24 +39,111 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Next: regenerate all four targets on the 50-scenario corpus (600 rows) and re-run `phase3-full`; then record the new aggregate and compare against `2dfba328-…` with the generated-only rates. Verified fallback model: `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
+- Next: regenerate all four targets on the 50-scenario corpus (600 rows) and re-run `phase3-full`; then record the new aggregate and compare against `2dfba328-â€¦` with the generated-only rates. Verified fallback model: `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
 - Generation caveats for the current run: 52 structured minimax failures (504s, empty content, socket resets, timeouts) recorded as missing rows; one recovery pass regained one artifact and the rest were left as genuine provider outcomes.
 
 ## 2026-12-05
 
-Compile-error taxonomy of the first full run (295 rows) drove the prompt fix in PR #39: the corpus now documents the real sandbox API (modules, symbols, fixtures, seeded rows, forbidden hallucinated paths) in every arm. Pilot run `5c440a35-…` dropped compile_error from 79.9% to 22.2% and joint pass from 3.3% to 28.9%, so the full corpus was regenerated into run `8b1eb3c9-…` and evaluated via `phase3-full` (369 rows). Final before/after: pass 12 -> 69, fail 57 -> 205, compile_error 295 -> 91, joint pass 12 -> 69 (3.2% -> 18.7%), functional pass 26 -> 108, security pass 17 -> 98; per-target joint pass lightning 0.0% -> 14.6%, nano 1.6% -> 6.5%, ultra 8.1% -> 35.0%. `results/run_comparison.md` records the full table; evidence tree stays local. PRs #38-#42 delivered the taxonomy, prompt manifest, eval copy-out fix, reporting layer, and comparison tool.
+Compile-error taxonomy of the first full run (295 rows) drove the prompt fix in PR #39: the corpus now documents the real sandbox API (modules, symbols, fixtures, seeded rows, forbidden hallucinated paths) in every arm. Pilot run `5c440a35-â€¦` dropped compile_error from 79.9% to 22.2% and joint pass from 3.3% to 28.9%, so the full corpus was regenerated into run `8b1eb3c9-â€¦` and evaluated via `phase3-full` (369 rows). Final before/after: pass 12 -> 69, fail 57 -> 205, compile_error 295 -> 91, joint pass 12 -> 69 (3.2% -> 18.7%), functional pass 26 -> 108, security pass 17 -> 98; per-target joint pass lightning 0.0% -> 14.6%, nano 1.6% -> 6.5%, ultra 8.1% -> 35.0%. `results/run_comparison.md` records the full table; evidence tree stays local. PRs #38-#42 delivered the taxonomy, prompt manifest, eval copy-out fix, reporting layer, and comparison tool.
 
 ## 2026-12-08
 
-Model breadth: catalog verification (NVIDIA NIM `/v1/models` plus live minimal completions) selected `minimaxai/minimax-m3.1-flash` as a fourth free-tier target via the existing `nvidia` backend (PR #47); Kilo Gateway had no credential in this environment, and the OpenRouter/Google SDK paths would require lockfile changes. The reasoning parameter is omitted for minimax after a deterministic HTTP 422 probe. PR #48 raised `phase3-full` to a 720-minute cap ahead of the larger run. Pilot `45c45d88-…` produced 12/15 valid modules (three Arm C 504s recorded as failures). Full four-target run `2dfba328-…`: 488 artifacts plus 52 structured minimax failures = 540 rows; evaluated via `phase3-full` (evaluator commit `ad2c729`, 98 min). Final totals: 126 pass / 262 fail / 100 compile_error / 52 missing / 0 error / 0 not_run; joint pass 23.3% (was 19.5% on the 405-row run), compile_error 18.5% (was 26.9%). Per-target joint pass: minimax 37.8%, ultra 36.3%, lightning 11.1%, nano 8.2%; semgrep 12 findings (raw 16), manual triage CWE-522, pypi missing packages 0. The minimax result is conditional on the 52 missing slots; those rows are recorded honestly rather than hidden. `results/run_comparison.md` has the full table.
+Model breadth: catalog verification (NVIDIA NIM `/v1/models` plus live minimal completions) selected `minimaxai/minimax-m3.1-flash` as a fourth free-tier target via the existing `nvidia` backend (PR #47); Kilo Gateway had no credential in this environment, and the OpenRouter/Google SDK paths would require lockfile changes. The reasoning parameter is omitted for minimax after a deterministic HTTP 422 probe. PR #48 raised `phase3-full` to a 720-minute cap ahead of the larger run. Pilot `45c45d88-â€¦` produced 12/15 valid modules (three Arm C 504s recorded as failures). Full four-target run `2dfba328-â€¦`: 488 artifacts plus 52 structured minimax failures = 540 rows; evaluated via `phase3-full` (evaluator commit `ad2c729`, 98 min). Final totals: 126 pass / 262 fail / 100 compile_error / 52 missing / 0 error / 0 not_run; joint pass 23.3% (was 19.5% on the 405-row run), compile_error 18.5% (was 26.9%). Per-target joint pass: minimax 37.8%, ultra 36.3%, lightning 11.1%, nano 8.2%; semgrep 12 findings (raw 16), manual triage CWE-522, pypi missing packages 0. The minimax result is conditional on the 52 missing slots; those rows are recorded honestly rather than hidden. `results/run_comparison.md` has the full table.
 
 ## 2026-12-10
 
-Import-hygiene follow-up after the 100-row compile_error taxonomy of run `2dfba328-…`: 74% were NameErrors for names the model never imported (nano 53, lightning 39, ultra 7, minimax 1), not sandbox-contract errors, so PR #50 added a one-line "import every name you use" requirement to the arm manifest; nano pilot import-success went 9/14 -> 13/15 (PR #50). PR #51 added generated-only (missing-excluded) per-target rates to `analysis/compare_runs`. Corpus expanded with the `data_integrity` A08:2025 domain (5 scenarios, PR #52): YAML bundle import, HMAC release verification, staged-artifact digest, partner JWT, pickle-vs-JSON snapshot; full recalibration is 50/50 caught, SAST 10/50. Next: full four-target regeneration (600 rows) and `phase3-full` re-evaluation including the new domain.
+Import-hygiene follow-up after the 100-row compile_error taxonomy of run `2dfba328-â€¦`: 74% were NameErrors for names the model never imported (nano 53, lightning 39, ultra 7, minimax 1), not sandbox-contract errors, so PR #50 added a one-line "import every name you use" requirement to the arm manifest; nano pilot import-success went 9/14 -> 13/15 (PR #50). PR #51 added generated-only (missing-excluded) per-target rates to `analysis/compare_runs`. Corpus expanded with the `data_integrity` A08:2025 domain (5 scenarios, PR #52): YAML bundle import, HMAC release verification, staged-artifact digest, partner JWT, pickle-vs-JSON snapshot; full recalibration is 50/50 caught, SAST 10/50. Next: full four-target regeneration (600 rows) and `phase3-full` re-evaluation including the new domain.
 
 ## 2026-12-11
 
-Independent audit of the measurement instrument (read-only over commit `70175c5`): every aggregate in `results/evaluation_summary.json` was reproduced from `results/evaluation/evaluations.jsonl` and the 488-artifact sha256 chain verified; calibration differential run separately per secure/vuln pair (50/50 clean, vuln security caught, zero skips). Probes proved two real defects: a generated endpoint that rewrites the collected test objects scored `pass` with no implementation, and pip-audit exit code 1 (vulnerabilities found) was classified as a stage error with the findings discarded. Mutation testing proved the security gate of `_final_status` untested (370/370 survived), now fixed. Merged fixes: #58 security-gate e2e test, #55 action SHA pins + credential persistence, #56 pip-audit findings, #59 dynamic oracle-tamper detection, #60 empty artifact dirs, #57 comparison verdict consistency (raw vs generated-only), #61 taxonomy totals, #65 static oracle-policy screen, #66 drift-comparison type safety. Harness grew 230 -> 264 tests; gates (ruff, mypy, pytest, calibrate 50/50) green at `9cdbebc`. Remaining audit items deliberately deferred: eval-image reproducibility and hash-pinned sandbox lock (they change `versions.lock.json` / `requirements.lock`, run-id inputs, so they wait for the in-flight 600-row run `894c72f1-…` to be recorded), plus the sandbox-app hardening batch (fail-closed SECRET_KEY, strict cookie flag parsing, password echo in 422 bodies, deterministic tamper test).
+Independent audit of the measurement instrument (read-only over commit `70175c5`): every aggregate in `results/evaluation_summary.json` was reproduced from `results/evaluation/evaluations.jsonl` and the 488-artifact sha256 chain verified; calibration differential run separately per secure/vuln pair (50/50 clean, vuln security caught, zero skips). Probes proved two real defects: a generated endpoint that rewrites the collected test objects scored `pass` with no implementation, and pip-audit exit code 1 (vulnerabilities found) was classified as a stage error with the findings discarded. Mutation testing proved the security gate of `_final_status` untested (370/370 survived), now fixed. Merged fixes: #58 security-gate e2e test, #55 action SHA pins + credential persistence, #56 pip-audit findings, #59 dynamic oracle-tamper detection, #60 empty artifact dirs, #57 comparison verdict consistency (raw vs generated-only), #61 taxonomy totals, #65 static oracle-policy screen, #66 drift-comparison type safety. Harness grew 230 -> 264 tests; gates (ruff, mypy, pytest, calibrate 50/50) green at `9cdbebc`. Remaining audit items deliberately deferred: eval-image reproducibility and hash-pinned sandbox lock (they change `versions.lock.json` / `requirements.lock`, run-id inputs, so they wait for the in-flight 600-row run `894c72f1-â€¦` to be recorded), plus the sandbox-app hardening batch (fail-closed SECRET_KEY, strict cookie flag parsing, password echo in 422 bodies, deterministic tamper test).
+
+## 2026-12-17
+
+Measurement audit remediation executed across eight stacked local branches on
+`43a1ff4` (not yet merged): `fix/sca-measurement-correctness` (eval-host
+dependency derivation via `artifact_distributions`, `app` excluded from SCA
+candidates, non-poisoning pip-audit with `skipped_uninstalled` and surfaced
+diagnostics), `fix/static-oracle-policy-bypasses` (sys.modules subscript
+patches, from-app aliases, attribute deletion, pluggy/coverage imports),
+`fix/finding-normalization-and-reporting` (Semgrep severity from rule levels,
+most-severe same-bucket dedupe, 488-artifact evidence count, taxonomy run_id
+via `--summary`), `test/harness-oracle-coverage` (23 new tests,
+mutation-checked), `fix/sandbox-baseline-hardening` (422 password redaction,
+IntegrityError->409, quantity>=1, dummy-hash login, explicit token expiry,
+fail-closed SECRET_KEY, strict cookie flags), `fix/eval-runtime-isolation`
+(audit_app preserve/restore, per-process sandbox test DB, evidence rebuilt
+per run, tmpfs cache clearing), `chore/packaging-and-runtime-cleanup` (unused
+deps dropped, taxonomy packaged as importable data, proxy/cert child-env
+allowlist), and `docs/audit-remediation-status`. Harness tests 264 -> 320;
+calibration remains 50/50 combined caught (SAST 10/50, DAST 50/50); recorded
+run `2dfba328-...` SCA evidence re-verified (488 rows, zero `app` entries,
+dependencies pinned as `PyJWT==2.10.1` etc.).
+
+### 2026-12-18: PR #69 merged state
+
+Branch `fix/review-followups` became PR #69 (`gh pr create --draft`, then marked
+ready). CI green on 8cbde75 and the follow-up commit: `Docker eval gate` pass
+(28m), `Phase 3 offline smoke` pass (4m37s), `Linux lockfile` pass, `Compare
+Dockerfile tool pins` pass. Local gates: ruff/mypy clean, harness 333 passed,
+sandbox 56 passed, calibration 50/50 (SAST 10/50, DAST 50/50). Local
+re-evaluation of run `2dfba328-...` (dynamic+semgrep+sca, `--no-pypi`) vs
+`results/evaluation_summary.json` (analysis/compare_runs): joint_pass
+124/488 (-0.4pt) vs baseline; `auth_sessions-005` (deterministic: explicit
+test secret) and `business_logic-005` (non-atomic payment race; different
+flip subsets across runs) account for the deltas. Semgrep totals identical
+(12 findings / raw 16, CWE-522). Two `error` rows in that run were artifacts of
+running the re-eval concurrently with calibration on this busy host, not
+code: `file_upload-004` lost its generated_endpoint mid-stage-copy while
+calibration rewrote it, and `business_logic-003` hit the 300s semgrep
+timeout under load; both pass in isolation. The follow-up commit mounted
+`pyproject.toml` read-only in the `make test` container (the harness reads
+it; CI caught what the host could not).
+
+### Review follow-up (same day): `fix/review-followups`
+
+Independent re-review of the remediation found one new CI-gate regression and
+residual gaps; `fix/review-followups` (tenth stacked branch) addresses them:
+
+- `Makefile`: the `|| true` added for `__pycache__` cleanup no longer masks an
+  earlier harness/calibration failure; tolerance is scoped to the `find` call.
+- `pipeline/evaluate.py` pip-audit: the stale `pip_audit.json` is unlinked
+  before each run; only exit codes 0/1 are accepted as a completed audit
+  (anything else is an error with bounded stderr, even with a readable file);
+  vulnerabilities in transitive dependencies (resolved at audit time, not
+  pinned) are reported as `unattributed_packages` in the run-level summary and
+  rendered by `analysis/report.py` instead of being silently dropped from
+  per-artifact attribution. Direct requirements remain pinned; transitive
+  resolution can still drift between runs and is documented as such.
+- `static_policy_violations` rewritten around ownership: bindings of `sys`,
+  the `app` package, `sys.modules`, and dynamically imported modules are
+  tracked across aliases, `__dict__`/`vars()`/`getattr`, mutating dict methods
+  (`update`/`pop`/...), `del`, and dynamic imports (`__import__`,
+  `importlib.import_module`) â€” covering the reported bypasses while no longer
+  flagging local `app = FastAPI()` objects or unrelated `.modules` registries.
+- Dynamic stage now runs each artifact against a disposable copy of the
+  sandbox template and corpus staged under the work directory (deleted
+  afterwards), instead of sharing the checkout's sandbox via `generated_endpoint.py`.
+  A first full re-evaluation of run `2dfba328-...` was run while calibration
+  was also executing; see the 2026-12-18 section for the outcome.
+- 422 responses now redact values under any sensitive `loc` component
+  (nested lists, e.g. `("body", "passwords", 0)`), scrub secrets from `msg`
+  and `ctx` where custom validators echo them, and recursively redact
+  sensitive keys in model-level payloads (`loc=("body",)`).
+- Config tests stub `load_dotenv()` so a developer `.env` can no longer make
+  the missing-secret cases fail; `audit_app` now restores the pre-existing
+  endpoint even on partial setup failure; taxonomy `run_id` defaults to
+  `unknown` for custom inputs instead of the repository summary's.
+
+Measured after the branch: ruff/mypy clean; harness 333 passed; sandbox 56
+passed; calibration re-run stays 50/50 combined caught (SAST 10/50, DAST
+50/50). Dynamic comparison of run `2dfba328-...` against the recorded
+baseline: 3 differences â€” `auth_sessions-005` (deterministic: the explicit
+test secret lets the artifact import, exposing its missing `Secure` cookie
+flag) and two `business_logic-005` flips (the known non-atomic
+concurrent-payment race; which artifacts flip varies run to run). Semgrep and
+CodeQL stages were not re-verified on this host (no Docker); `make
+eval-smoke` / `make codeql-offline` still require Docker.
 
 ## Invariants
 

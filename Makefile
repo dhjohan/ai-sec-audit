@@ -69,10 +69,13 @@ test: lock-env
 		-v $(CURDIR)/docker:/workspace/docker:ro \
 		-v $(CURDIR)/.github:/workspace/.github:ro \
 		-v $(CURDIR)/versions.lock.json:/workspace/versions.lock.json:ro \
+		-v $(CURDIR)/pyproject.toml:/workspace/pyproject.toml:ro \
 		ai-sec-eval:latest \
 		sh -c "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/workspace pytest -p no:cacheprovider /workspace/tests_harness -v --tb=short \
 		&& rm -rf /tmp/sandbox_template \
 		&& cp -R /workspace/sandbox_template /tmp/sandbox_template \
+		&& rm -rf /tmp/sandbox_template/.mypy_cache /tmp/sandbox_template/.ruff_cache /tmp/sandbox_template/.pytest_cache \
+		&& { find /tmp/sandbox_template -type d -name __pycache__ -exec rm -rf {} + || true; } \
 		&& PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/sandbox_template pytest -p no:cacheprovider /tmp/sandbox_template/tests -v --tb=short"
 	# Calibrate every corpus fixture (secure/vuln + the full Semgrep suite)
 	# offline. The source tree is read-only, so copy it into the /tmp tmpfs.
@@ -95,6 +98,8 @@ test: lock-env
 		&& cp -R /workspace/rules /tmp/workspace/rules \
 		&& cp -R /workspace/taxonomies /tmp/workspace/taxonomies \
 		&& cp -R /workspace/sandbox_template /tmp/workspace/sandbox_template \
+		&& rm -rf /tmp/workspace/sandbox_template/.mypy_cache /tmp/workspace/sandbox_template/.ruff_cache /tmp/workspace/sandbox_template/.pytest_cache \
+		&& { find /tmp/workspace/sandbox_template -type d -name __pycache__ -exec rm -rf {} + || true; } \
 		&& cd /tmp/workspace \
 		&& HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/workspace/sandbox_template:/tmp/workspace python -m pipeline.calibrate"
 
@@ -167,9 +172,9 @@ sandbox-logs:
 	cd sandbox_template && docker compose logs -f
 
 # Phase 3: run pipeline/evaluate.py inside the pinned eval image.
-# The repo stays read-only; only /tmp, the results dir, the work dir, and a
-# writable copy of the sandbox app (the corpus conftest mounts the endpoint
-# file there) are tmpfs mounts. Results are copied out to results/ on the host.
+# The repo stays read-only; only /tmp, the results dir, and the work dir
+# (including per-artifact sandbox copies staged by the dynamic stage) are
+# tmpfs mounts. Results are copied out to results/ on the host.
 # Only eval-smoke runs with --network=none: the sca stage (pip-audit) and the
 # PyPI slopsquatting check need the network, so eval keeps the default bridge.
 

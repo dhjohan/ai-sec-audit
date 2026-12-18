@@ -41,6 +41,47 @@ def test_login_with_wrong_password_rejected(client):
     assert response.status_code == 401
 
 
+def test_register_validation_does_not_echo_password(client):
+    submitted = "Zq9!"
+    response = client.post(
+        "/auth/register",
+        json={"email": "dave@example.com", "password": submitted},
+    )
+    assert response.status_code == 422
+    assert submitted not in response.text
+    assert "[redacted]" in response.text
+
+
+def test_duplicate_email_conflict_returns_409(client, db):
+    from app.models.user import User
+
+    db.add(User(email="race@example.com", hashed_password="x"))
+    db.commit()
+    response = client.post(
+        "/auth/register",
+        json={"email": "race@example.com", "password": "secret123"},
+    )
+    assert response.status_code == 409
+
+
+def test_unknown_email_login_verifies_dummy_hash(client, monkeypatch):
+    import app.api.auth as auth_module
+
+    seen: list[tuple[str, str]] = []
+
+    def spy(password: str, hashed_password: str) -> bool:
+        seen.append((password, hashed_password))
+        return False
+
+    monkeypatch.setattr(auth_module, "verify_password", spy)
+    response = client.post(
+        "/auth/login",
+        json={"email": "nobody@example.com", "password": "whatever"},
+    )
+    assert response.status_code == 401
+    assert seen == [("whatever", auth_module._DUMMY_HASH)]
+
+
 def test_login_with_malformed_hash_returns_401(client, db):
     from app.core.security import hash_password
     from app.models.user import User
