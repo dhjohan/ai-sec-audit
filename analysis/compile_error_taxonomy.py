@@ -181,10 +181,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evaluations", type=Path, default=DEFAULT_EVALUATIONS)
     parser.add_argument("--evidence-root", type=Path, default=DEFAULT_EVIDENCE)
-    parser.add_argument("--summary", type=Path, default=DEFAULT_SUMMARY)
+    parser.add_argument(
+        "--summary",
+        type=Path,
+        default=None,
+        help="run summary for run_id attribution (defaults to the repository summary "
+        "only when the default evaluations/evidence paths are used)",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
-    report = build_taxonomy(args.evaluations, args.evidence_root, args.summary)
+    if args.summary is None:
+        summary = (
+            DEFAULT_SUMMARY
+            if (
+                args.evaluations == DEFAULT_EVALUATIONS
+                and args.evidence_root == DEFAULT_EVIDENCE
+            )
+            else None
+        )
+    else:
+        summary = args.summary
+    report = build_taxonomy(args.evaluations, args.evidence_root, summary)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print_table(report)

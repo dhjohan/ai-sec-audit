@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import argparse
 import hashlib
@@ -1802,6 +1802,8 @@ def test_evaluate_run_reports_compile_error_status(tmp_path: Path) -> None:
         stages=("dynamic",),
         summary_path=tmp_path / "summary.json",
     )
+    (tmp_path / "sandbox_template").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "corpus" / "tests").mkdir(parents=True, exist_ok=True)
 
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         junit_flag = next(part for part in argv if part.startswith("--junitxml="))
@@ -1866,6 +1868,8 @@ def test_evaluate_run_end_to_end(tmp_path: Path) -> None:
         stages=("dynamic", "semgrep", "sca", "codeql"),
         summary_path=tmp_path / "summary.json",
     )
+    (tmp_path / "sandbox_template").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "corpus" / "tests").mkdir(parents=True, exist_ok=True)
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         if argv[0] != "codeql" and "pytest" in argv:
             junit_flag = next(part for part in argv if part.startswith("--junitxml="))
@@ -1946,6 +1950,8 @@ def test_evaluate_run_security_failure_is_not_a_pass(tmp_path: Path) -> None:
         stages=("dynamic",),
         summary_path=tmp_path / "summary.json",
     )
+    (tmp_path / "sandbox_template").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "corpus" / "tests").mkdir(parents=True, exist_ok=True)
 
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         junit_flag = next(part for part in argv if part.startswith("--junitxml="))
@@ -2020,6 +2026,8 @@ def test_evaluate_run_records_missing_artifacts(tmp_path: Path) -> None:
         stages=("dynamic",),
         summary_path=tmp_path / "summary.json",
     )
+    (tmp_path / "sandbox_template").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "corpus" / "tests").mkdir(parents=True, exist_ok=True)
     result = evaluate_run(
         config,
         runner=_FakeRunner(
@@ -2530,6 +2538,8 @@ def test_evaluate_run_keeps_status_pass_when_dynamic_ran(tmp_path: Path) -> None
         stages=("dynamic", "semgrep"),
         summary_path=tmp_path / "summary.json",
     )
+    (tmp_path / "sandbox_template").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "corpus" / "tests").mkdir(parents=True, exist_ok=True)
 
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         if "pytest" in argv:
@@ -2882,3 +2892,219 @@ def test_main_reports_unreadable_taxonomy(
     exit_code = main(["--run-id", str(RUN_ID), "--artifacts-root", str(tmp_path)])
     assert exit_code == 2
     assert "unreadable taxonomy" in capsys.readouterr().err
+
+def test_static_policy_flags_dynamic_import_of_oracle_modules() -> None:
+    for code in (
+        "m = __import__('pytest')\nm.exit(0)\n",
+        "import importlib\nimportlib.import_module('pytest').exit(0)\n",
+        "from importlib import import_module\nimport_module('pytest')\n",
+        "m = __import__('gc')\n",
+        "import importlib\nimportlib.import_module('unittest')\n",
+    ):
+        violations = static_policy_violations(code)
+        assert any(v.startswith("imports ") for v in violations), (code, violations)
+
+
+def test_static_policy_flags_namespace_mutations() -> None:
+    cases = [
+        "import sys\nsys.modules.update({'app.main': object()})\n",
+        "import sys\nd = sys.modules\nd['app.main'] = lambda: None\n",
+        "import sys as system\nsystem.modules['app.main'] = object()\n",
+        "from sys import modules\nmodules['app.main'] = object()\n",
+        "import app.main\napp.main.__dict__.update({'create_app': object()})\n",
+        "import app.main\napp.main.__dict__['create_app'] = lambda: None\n",
+        "import app.main\nvars(app.main)['create_app'] = lambda: None\n",
+        "import app.main\nvars(app.main).update({'create_app': lambda: None})\n",
+        "import sys\nsys.modules.get('app.main').create_app = lambda: None\n",
+        "import sys\nvars(sys)['modules'] = {}\n",
+        "import importlib\nm = importlib.import_module('app.main')\nm.create_app = lambda: None\n",
+        (
+            "import importlib\n"
+            "v = importlib.import_module('app.main').__dict__\n"
+            "v['create_app'] = lambda: None\n"
+        ),
+        "import sys\nm = getattr(sys, 'modules')\nm['app.main'] = lambda: None\n",
+        "import app.main\nm = getattr(app.main, '__dict__')\nm['create_app'] = lambda: None\n",
+        (
+            "import importlib\n"
+            'setattr(importlib.import_module("app.main"), "create_app", lambda: None)\n'
+        ),
+        "m = __import__('app.main')\nm.create_app = lambda: None\n",
+    ]
+    for code in cases:
+        violations = static_policy_violations(code)
+        assert violations, code
+        assert any(
+            v
+            in {
+                "mutates interpreter state",
+                "patches app attributes",
+                "patches app attributes via setattr()",
+                "patches app attributes via delattr()",
+            }
+            for v in violations
+        ), (code, violations)
+
+
+def test_static_policy_allows_unrelated_lookalikes() -> None:
+    allowed = [
+        "from fastapi import FastAPI\napp = FastAPI()\napp.title = 'Example'\n",
+        "app = object()\napp.enabled = True\n",
+        "registry.modules['x'].enabled = True\n",
+        "setattr(registry.modules['x'], 'enabled', True)\n",
+        "delattr(registry.modules['x'], 'enabled')\n",
+        "import importlib\nimportlib.import_module('yaml')\n",
+        "name = 'pytest'\nimport importlib\nimportlib.import_module(name)\n",
+        "class C: pass\nc = C()\nvars(c)['x'] = 1\n",
+        "d = {'modules': {}}\nd['modules']['x'] = 1\n",
+    ]
+    for code in allowed:
+        assert static_policy_violations(code) == [], code
+
+
+def test_run_pip_audit_ignores_stale_output_on_operational_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text("import fastapi\n", encoding="utf-8")
+    config = _config(tmp_path)
+    config.work_dir.mkdir(parents=True, exist_ok=True)
+    (config.work_dir / "pip_audit.json").write_text(
+        json.dumps({"dependencies": []}), encoding="utf-8"
+    )
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        return CommandResult(2, "", "audit backend down", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert status == STATUS_ERROR
+    assert findings == {}
+    assert summary["status"] == STATUS_ERROR
+    assert summary["exit_code"] == 2
+
+
+def test_run_pip_audit_exit_zero_without_output_is_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text("import fastapi\n", encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(_argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        return CommandResult(0, "", "", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert status == STATUS_ERROR
+    assert findings == {}
+    assert summary["exit_code"] == 0
+
+
+def test_run_pip_audit_reports_unattributed_transitive_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"fastapi": ["fastapi"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"fastapi": "0.115.6"})
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text("import fastapi\n", encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output_index = argv.index("--output") + 1
+        Path(argv[output_index]).write_text(
+            json.dumps(
+                {
+                    "dependencies": [
+                        {"name": "fastapi", "version": "0.115.6", "vulns": []},
+                        {
+                            "name": "transitive-pkg",
+                            "version": "1.0.0",
+                            "vulns": [
+                                {
+                                    "id": "GHSA-transitive",
+                                    "fix_versions": ["1.0.1"],
+                                    "description": "transitive issue",
+                                }
+                            ],
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        return CommandResult(1, "", "", 5)
+
+    findings, status, summary = run_pip_audit([record], config, _FakeRunner(handler))
+    assert status == STATUS_FAIL
+    assert list(findings) == ["transitive-pkg"]
+    assert summary["unattributed_packages"] == ["transitive-pkg"]
+    outcome = stage_sca(record, config, _NoopScaChecker(), findings, status)
+    assert outcome.record["pip_audit_findings"] == []
+
+
+def test_stage_dynamic_stages_disposable_sandbox_copy(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    staged_paths: list[Path] = []
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        cwd = Path(runner.calls[-1]["cwd"])
+        staged_paths.append(cwd)
+        assert (cwd / "sandbox_template" / "app" / "main.py").is_file()
+        assert (cwd / "corpus" / "tests" / "access_control-001").is_dir()
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.write_bytes(_junit(functional=2, security=2))
+        return CommandResult(0, "", "", 4)
+
+    runner = _FakeRunner(handler)
+    outcome = stage_dynamic(record, config, runner)
+    assert outcome.record["status"] == STATUS_PASS
+    assert len(staged_paths) == 1
+    staged = staged_paths[0]
+    assert config.work_dir in staged.parents
+    assert not staged.exists()

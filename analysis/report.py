@@ -374,6 +374,12 @@ def _pip_audit_detail_lines(pip_audit: Mapping[str, Any]) -> list[str]:
     skipped = _string_list(pip_audit.get("skipped_uninstalled"))
     if skipped:
         lines.append("pip-audit skipped (not installed): " + ", ".join(skipped))
+    unattributed = _string_list(pip_audit.get("unattributed_packages"))
+    if unattributed:
+        lines.append(
+            "pip-audit vulnerabilities in transitive dependencies (not attributable "
+            "to an artifact import): " + ", ".join(unattributed)
+        )
     if _text(pip_audit.get("status"), "") == "error":
         detail = pip_audit.get("error") or pip_audit.get("stderr") or ""
         lines.append(

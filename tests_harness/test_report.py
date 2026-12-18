@@ -309,6 +309,22 @@ def test_supply_chain_surfaces_pip_audit_error_diagnostics() -> None:
     assert "pip-audit error: audit backend down" in text
 
 
+def test_supply_chain_surfaces_unattributed_transitive_findings() -> None:
+    summary = _summary()
+    summary["pip_audit"] = {
+        "dependencies_audited": 12,
+        "skipped_uninstalled": [],
+        "status": "fail",
+        "exit_code": 1,
+        "packages_with_vulnerabilities": 1,
+        "unattributed_packages": ["transitive-pkg"],
+    }
+    text = render_report(summary, _evaluations())
+
+    assert "transitive dependencies" in text
+    assert "transitive-pkg" in text
+
+
 def test_supply_chain_pip_audit_detail_lines_when_healthy() -> None:
     summary = _summary()
     summary["pip_audit"] = {
