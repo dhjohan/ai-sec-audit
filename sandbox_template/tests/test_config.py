@@ -16,7 +16,8 @@ def _reload(**env: str | None) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _restore_settings():
+def _restore_settings(monkeypatch):
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
     original = dict(config_module.os.environ)
     yield
     config_module.os.environ.clear()
