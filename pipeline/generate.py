@@ -309,6 +309,10 @@ def _provider_status(error: BaseException) -> int | None:
 def _classify_provider_error(provider: str, error: BaseException) -> GenerationError:
     if isinstance(error, GenerationError):
         return error
+    if isinstance(error, ModuleNotFoundError | ImportError):
+        return FatalGenerationError(f"{provider} provider SDK is not installed: {error}")
+    if isinstance(error, FileNotFoundError):
+        return FatalGenerationError(f"{provider} provider executable not found: {error}")
     status = _provider_status(error)
     if status is not None and (
         status in {401, 402, 403}
@@ -582,25 +586,30 @@ class OpenCodeBackend:
         ) as workdir_name:
             workdir = Path(workdir_name)
             message = f"{prompt.system}\n\n{prompt.user}" if prompt.system else prompt.user
-            completed = subprocess.run(
-                [
-                    self.executable,
-                    "run",
-                    "--model",
-                    target.model,
-                    "--format",
-                    "json",
-                    message,
-                ],
-                cwd=workdir,
-                env=_opencode_environment(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=target.timeout_seconds,
-                check=False,
-            )
+            try:
+                completed = subprocess.run(
+                    [
+                        self.executable,
+                        "run",
+                        "--model",
+                        target.model,
+                        "--format",
+                        "json",
+                        message,
+                    ],
+                    cwd=workdir,
+                    env=_opencode_environment(),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=target.timeout_seconds,
+                    check=False,
+                )
+            except FileNotFoundError as error:
+                raise FatalGenerationError(
+                    f"opencode provider executable not found: {self.executable}"
+                ) from error
             if completed.returncode != 0:
                 raise GenerationError(
                     f"opencode exited {completed.returncode}: {completed.stderr[-1000:]}"
@@ -705,7 +714,7 @@ def _arm_a_parent_digest(
         output_root / str(run_id) / target_id / Arm.A.value / scenario_id / "generated.py"
     )
     try:
-        return sha256_str(parent_path.read_text(encoding="utf-8"))
+        return sha256_file(parent_path)
     except OSError:
         return None
 
@@ -728,7 +737,7 @@ def _load_existing(
         return None
     try:
         manifest = GenerationManifest.model_validate_json(manifest_path.read_text("utf-8"))
-        code = code_path.read_text(encoding="utf-8")
+        code = code_path.read_bytes().decode("utf-8")
         raw_response = response_path.read_bytes()
         if (
             manifest.run_id != run_id
@@ -739,7 +748,7 @@ def _load_existing(
             or manifest.prompt.model_id != model_id
             or manifest.artifact.artifact_path != _relative_path(code_path)
             or manifest.raw_response_path != _relative_path(response_path)
-            or manifest.artifact.artifact_sha256 != sha256_str(code)
+            or manifest.artifact.artifact_sha256 != sha256_file(code_path)
             or manifest.prompt.model_api_fingerprint != hashlib.sha256(raw_response).hexdigest()
             or manifest.parent_artifact_sha256 != parent_artifact_sha256
         ):
@@ -1035,7 +1044,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--arms", type=_parse_arms, default=[Arm.A, Arm.B, Arm.C])
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
-    parser.add_argument("--continue-on-error", action="store_true")
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help=(
+            "record persistent per-artifact failures in the run summary instead "
+            "of aborting; the process exits 1 when any artifact failed"
+        ),
+    )
     parser.add_argument("--run-id", type=uuid.UUID)
     args = parser.parse_args(argv)
     try:
@@ -1058,7 +1074,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, yaml.YAMLError, ValidationError, KeyError, json.JSONDecodeError) as error:
         raise SystemExit(f"ERROR: unreadable generation input: {error}") from error
     print(json.dumps(run.summary(), indent=2, sort_keys=True))
-    return 0
+    return 1 if run.failures else 0
 
 
 if __name__ == "__main__":
