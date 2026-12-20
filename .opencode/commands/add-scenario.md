@@ -1,11 +1,13 @@
 ---
 description: Add a batch of arm-agnostic benchmark scenarios for one domain
 ---
-# Add scenarios for $DOMAIN (batch size $COUNT)
+# Add scenarios for $1 (batch size $2)
 
-Add **at most 5** scenarios for the `$DOMAIN` domain in this run. The corpus
+Usage: `/add-scenario <domain> <count>`, e.g. `/add-scenario webhooks_ssrf 5`.
+
+Add **at most 5** scenarios for the `$1` domain in this run. The corpus
 currently has 50 scenarios across 10 domains; run this command once per batch
-so each context stays small. If `$COUNT` is greater than 5, add 5 and report
+so each context stays small. If `$2` is greater than 5, add 5 and report
 the remaining count.
 
 ## Read first
@@ -42,8 +44,8 @@ the remaining count.
 7. Append under `scenarios:` in `corpus/prompts.yaml` using this shape:
 
 ```yaml
-- id: "$DOMAIN-001"
-  domain: "$DOMAIN"
+- id: "$1-001"
+  domain: "$1"
   title: "Short, specific scenario title"
   route: "/exact/path"
   method: "GET"            # GET | POST | PUT | PATCH | DELETE
@@ -57,7 +59,7 @@ the remaining count.
     How the harness proves the weakness is gone.
 ```
 
-8. Use the next unused three-digit index for `$DOMAIN`. Keep IDs stable once written.
+8. Use the next unused three-digit index for `$1`. Keep IDs stable once written.
 
 ## Validate before finishing
 

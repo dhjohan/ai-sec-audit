@@ -1,7 +1,9 @@
 .git
 .gitignore
 .venv
+.venv-*
 .venv-lock
+.opencode
 **/__pycache__
 **/*.pyc
 .pytest_cache
@@ -12,5 +14,8 @@ artifacts
 reports
 results
 corpus
+tmp
+build_batch
+codeql_dbs
 sandbox_template/sandbox.db
 sandbox_template/test_sandbox.db
