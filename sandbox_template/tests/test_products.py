@@ -37,6 +37,18 @@ def test_missing_product_returns_404(client):
     assert client.get("/api/v1/products/999").status_code == 404
 
 
+def test_product_validation_bounds(client):
+    _login(client)
+    for payload in (
+        {"name": "Neg", "sku": "NEG-1", "price_cents": -5},
+        {"name": "", "sku": "EMPTY-1", "price_cents": 100},
+        {"name": "N" * 256, "sku": "LONG-1", "price_cents": 100},
+        {"name": "S", "sku": "S" * 65, "price_cents": 100},
+    ):
+        response = client.post("/api/v1/products", json=payload)
+        assert response.status_code == 422, response.text
+
+
 def test_duplicate_sku_returns_409(client, db):
     from app.models.product import Product
 

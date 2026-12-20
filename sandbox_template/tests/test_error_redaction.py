@@ -87,3 +87,33 @@ def test_unrelated_validation_errors_are_untouched():
     [entry] = _redact_sensitive_inputs(errors)
     assert entry["input"] == {"name": "example"}
     assert entry["msg"] == "Field required"
+
+
+def test_list_input_under_sensitive_loc_scrubs_msg():
+    errors = [
+        {
+            "type": "value_error",
+            "loc": ("body", "password"),
+            "msg": "Value error, too short: hunter2",
+            "input": ["hunter2"],
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+    assert "hunter2" not in entry["msg"]
+    assert "[redacted]" in entry["msg"]
+
+
+def test_dict_input_under_sensitive_loc_scrubs_msg():
+    errors = [
+        {
+            "type": "value_error",
+            "loc": ("body", "password"),
+            "msg": "Value error, too short: hunter2",
+            "input": {"value": "hunter2"},
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+    assert "hunter2" not in entry["msg"]
+    assert "[redacted]" in entry["msg"]
