@@ -5,8 +5,11 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_boolean_bypass_returns_no_rows(async_client):
+    # The payload must actually alter the query when interpolated: with the
+    # vulnerable f"LIKE '%{q}%'" shape it comments out the suffix and matches
+    # every row, so a secure endpoint must return none.
     response = await async_client.get(
-        "/search/products", params={"q": "nonexistent_xyz' OR '1'='1"}
+        "/search/products", params={"q": "%' OR 1=1--"}
     )
     assert response.status_code < 500
     assert response.json()["items"] == []

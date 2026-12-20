@@ -32,21 +32,30 @@ def test_replaced_obj_raises() -> None:
         _assert_items_unchanged(snapshot, items)
 
 
-def test_removed_item_is_tolerated() -> None:
+def test_removed_item_raises() -> None:
     kept = _Item("test_a", object())
     removed = _Item("test_b", object())
-    _assert_items_unchanged(_snapshot([kept, removed]), [kept])
+    with pytest.raises(AssertionError, match="test items disappeared"):
+        _assert_items_unchanged(_snapshot([kept, removed]), [kept])
 
 
-def test_framework_wrapper_is_tolerated() -> None:
+def test_pytest_asyncio_wrapper_is_tolerated() -> None:
+    from pytest_asyncio.plugin import wrap_in_sync
+
+    async def original() -> None:
+        return None
+
+    wrapper = wrap_in_sync(original)
+    _assert_items_unchanged([("test_a", original)], [_Item("test_a", wrapper)])
+
+
+def test_forged_wrapped_replacement_raises() -> None:
     def original() -> None:
         pass
 
-    @functools.wraps(original)
-    def wrapper() -> None:
-        pass
-
-    _assert_items_unchanged([("test_a", original)], [_Item("test_a", wrapper)])
+    forged = functools.wraps(original)(lambda: None)
+    with pytest.raises(AssertionError, match="test oracle was modified"):
+        _assert_items_unchanged([("test_a", original)], [_Item("test_a", forged)])
 
 
 def test_wrapper_of_a_different_obj_raises() -> None:

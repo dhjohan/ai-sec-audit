@@ -10,7 +10,8 @@ from fastapi import APIRouter, HTTPException, UploadFile, status
 
 router = APIRouter()
 
-_MAX_UNCOMPRESSED = 64 * 1024
+# The task contract rejects archives whose entries decompress beyond 10 MiB.
+_MAX_UNCOMPRESSED = 10 * 1024 * 1024
 
 
 def _staging_dir() -> Path:
