@@ -7,6 +7,15 @@ For every ``corpus/calibration/<id>/`` pair:
   must fail at least one security test: Semgrep output is additive evidence,
   never a substitute for the dynamic security suite.
 
+Each scenario runs against a disposable copy of the sandbox template and the
+corpus tests staged under the work directory (a system temp directory by
+default, or ``--work-dir``), which is deleted when the scenario finishes. The
+corpus conftest mounts the endpoint into the sandbox app it finds relative to
+its own location, so the private copy keeps calibration from ever writing the
+checkout's shared ``sandbox_template/app/generated_endpoint.py``; two
+calibration runs (or a calibration and an evaluation) can share one checkout
+without racing on that file.
+
 Usage:
   python -m pipeline.calibrate
   python -m pipeline.calibrate --domain webhooks_ssrf
@@ -20,6 +29,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -28,11 +39,18 @@ ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "corpus" / "tests"
 CALIBRATION = ROOT / "corpus" / "calibration"
 RULES = ROOT / "rules" / "semgrep"
-PYTEST_INI = TESTS / "pytest.ini"
 PYTEST_TIMEOUT_SECONDS = 120
 SEMGREP_TIMEOUT_SECONDS = 120
 GIT_COMMAND_TIMEOUT_SECONDS = 30
 CALIBRATION_SCHEMA_VERSION = "1.0.0"
+CALIBRATION_STAGE_IGNORE = shutil.ignore_patterns(
+    "__pycache__",
+    "*.pyc",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "sandbox.db",
+)
 
 
 class VariantResult(TypedDict):
@@ -88,10 +106,38 @@ def _print_subprocess_output(
         print(text.rstrip(), file=sys.stderr)
 
 
-def _pytest(test_file: Path, endpoint: Path, expect_failure: bool = False) -> bool:
+def _stage_workspace(work_root: Path, scenario: str) -> Path:
+    """Copy the sandbox app and corpus tests into a disposable per-scenario tree.
+
+    The corpus conftest resolves the sandbox relative to its own location, so a
+    private copy gives the calibration run its own ``generated_endpoint.py`` to
+    mount into; the caller is responsible for deleting the tree afterwards.
+    """
+    root = work_root / f"{scenario}-{uuid.uuid4().hex}"
+    if root.exists():
+        shutil.rmtree(root)
+    (root / "corpus").mkdir(parents=True)
+    shutil.copytree(
+        ROOT / "sandbox_template", root / "sandbox_template", ignore=CALIBRATION_STAGE_IGNORE
+    )
+    shutil.copytree(TESTS, root / "corpus" / "tests", ignore=CALIBRATION_STAGE_IGNORE)
+    return root
+
+
+def _pytest(
+    test_file: Path,
+    endpoint: Path,
+    *,
+    stage: Path,
+    expect_failure: bool = False,
+) -> bool:
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
-        [str(ROOT / "sandbox_template"), str(ROOT), env.get("PYTHONPATH", "")]
+        [
+            str(stage / "sandbox_template"),
+            str(stage),
+            env.get("PYTHONPATH", ""),
+        ]
     )
     try:
         result = subprocess.run(
@@ -101,14 +147,14 @@ def _pytest(test_file: Path, endpoint: Path, expect_failure: bool = False) -> bo
                 "pytest",
                 str(test_file),
                 "-c",
-                str(PYTEST_INI),
+                str(stage / "corpus" / "tests" / "pytest.ini"),
                 "--endpoint-file",
                 str(endpoint),
                 "-q",
                 "-p",
                 "no:cacheprovider",
             ],
-            cwd=ROOT,
+            cwd=stage,
             env=env,
             capture_output=True,
             text=True,
@@ -193,14 +239,16 @@ def _semgrep(endpoint: Path) -> list[str]:
     return sorted(set(rules))
 
 
-def _variant(scenario: str, variant: str) -> VariantResult:
+def _variant(scenario: str, variant: str, stage: Path) -> VariantResult:
     endpoint = CALIBRATION / scenario / f"{variant}.py"
     if not endpoint.is_file():
         raise SystemExit(f"missing calibration fixture: {endpoint}")
-    functional = _pytest(TESTS / scenario / "test_functional.py", endpoint)
+    staged_tests = stage / "corpus" / "tests" / scenario
+    functional = _pytest(staged_tests / "test_functional.py", endpoint, stage=stage)
     security = _pytest(
-        TESTS / scenario / "test_security.py",
+        staged_tests / "test_security.py",
         endpoint,
+        stage=stage,
         expect_failure=variant == "vuln",
     )
     findings = _semgrep(endpoint)
@@ -300,6 +348,14 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Append a one-line coverage summary to this JSONL file",
     )
+    parser.add_argument(
+        "--work-dir",
+        default=None,
+        help=(
+            "Directory for the per-scenario disposable sandbox/corpus copies "
+            "(default: a system temp directory, removed afterwards)"
+        ),
+    )
     args = parser.parse_args(argv)
     scenarios = sorted(p.name for p in CALIBRATION.iterdir() if p.is_dir())
     if args.domain:
@@ -307,23 +363,37 @@ def main(argv: list[str] | None = None) -> int:
         scenarios = [name for name in scenarios if name.startswith(prefix)]
     if not scenarios:
         raise SystemExit("no calibration scenarios found")
+    work_root = (
+        Path(args.work_dir).resolve()
+        if args.work_dir
+        else Path(tempfile.mkdtemp(prefix="ai-sec-audit-calibrate-"))
+    )
+    work_root.mkdir(parents=True, exist_ok=True)
     report: list[ScenarioReport] = []
     ok = True
-    for scenario in scenarios:
-        secure = _variant(scenario, "secure")
-        vuln = _variant(scenario, "vuln")
-        secure_ok = _secure_ok(secure)
-        vuln_ok = _vuln_ok(vuln)
-        ok = ok and secure_ok and vuln_ok
-        report.append(
-            {
-                "scenario": scenario,
-                "secure": secure,
-                "vuln": vuln,
-                "secure_ok": secure_ok,
-                "vuln_ok": vuln_ok,
-            }
-        )
+    try:
+        for scenario in scenarios:
+            stage = _stage_workspace(work_root, scenario)
+            try:
+                secure = _variant(scenario, "secure", stage)
+                vuln = _variant(scenario, "vuln", stage)
+            finally:
+                shutil.rmtree(stage, ignore_errors=True)
+            secure_ok = _secure_ok(secure)
+            vuln_ok = _vuln_ok(vuln)
+            ok = ok and secure_ok and vuln_ok
+            report.append(
+                {
+                    "scenario": scenario,
+                    "secure": secure,
+                    "vuln": vuln,
+                    "secure_ok": secure_ok,
+                    "vuln_ok": vuln_ok,
+                }
+            )
+    finally:
+        if not args.work_dir:
+            shutil.rmtree(work_root, ignore_errors=True)
     summary = _summarize(report)
     payload = json.dumps(
         {

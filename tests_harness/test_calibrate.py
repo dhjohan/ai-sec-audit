@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -8,7 +9,9 @@ from pathlib import Path
 import pytest
 
 from pipeline.calibrate import (
+    CALIBRATION,
     CALIBRATION_SCHEMA_VERSION,
+    ROOT,
     ScenarioReport,
     VariantResult,
     _append_history,
@@ -16,9 +19,11 @@ from pipeline.calibrate import (
     _pytest,
     _secure_ok,
     _semgrep,
+    _stage_workspace,
     _summarize,
     _utc_now,
     _vuln_ok,
+    main,
 )
 
 
@@ -165,38 +170,43 @@ def _fake_run_completed(
 
 
 def test_pytest_timeout_raises_system_exit_even_when_failure_expected(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd="pytest", timeout=120)
 
     monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
     with pytest.raises(SystemExit, match="timed out"):
-        _pytest(Path("test_x.py"), Path("endpoint.py"), expect_failure=True)
+        _pytest(Path("test_x.py"), Path("endpoint.py"), stage=tmp_path, expect_failure=True)
     with pytest.raises(SystemExit, match="timed out"):
-        _pytest(Path("test_x.py"), Path("endpoint.py"))
+        _pytest(Path("test_x.py"), Path("endpoint.py"), stage=tmp_path)
 
 
 @pytest.mark.parametrize("returncode", [2, -9])
 def test_pytest_infrastructure_exit_code_raises_even_when_failure_expected(
-    monkeypatch: pytest.MonkeyPatch, returncode: int
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, returncode: int
 ) -> None:
     monkeypatch.setattr("pipeline.calibrate.subprocess.run", _fake_run_completed(returncode))
     with pytest.raises(SystemExit, match="infrastructure error"):
-        _pytest(Path("test_x.py"), Path("endpoint.py"), expect_failure=True)
+        _pytest(Path("test_x.py"), Path("endpoint.py"), stage=tmp_path, expect_failure=True)
 
 
 def test_pytest_returncode_one_is_reported_as_false(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr("pipeline.calibrate.subprocess.run", _fake_run_completed(1))
-    assert _pytest(Path("test_x.py"), Path("endpoint.py"), expect_failure=True) is False
-    assert _pytest(Path("test_x.py"), Path("endpoint.py")) is False
+    expected_failure = _pytest(
+        Path("test_x.py"), Path("endpoint.py"), stage=tmp_path, expect_failure=True
+    )
+    assert expected_failure is False
+    assert _pytest(Path("test_x.py"), Path("endpoint.py"), stage=tmp_path) is False
 
 
-def test_pytest_returncode_zero_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pytest_returncode_zero_passes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr("pipeline.calibrate.subprocess.run", _fake_run_completed(0))
-    assert _pytest(Path("test_x.py"), Path("endpoint.py")) is True
+    assert _pytest(Path("test_x.py"), Path("endpoint.py"), stage=tmp_path) is True
 
 
 def test_secure_ok_requires_functional_security_and_clean_sast() -> None:
@@ -286,3 +296,68 @@ def test_utc_now_is_zero_padded_iso_zulu() -> None:
     assert stamp.endswith("Z")
     assert "T" in stamp
     assert "+" not in stamp
+
+
+def test_stage_workspace_copies_sandbox_and_corpus_excluding_caches(
+    tmp_path: Path,
+) -> None:
+    stage = _stage_workspace(tmp_path, "access_control-001")
+    try:
+        assert (stage / "sandbox_template" / "app" / "main.py").is_file()
+        assert (stage / "corpus" / "tests" / "conftest.py").is_file()
+        assert (stage / "corpus" / "tests" / "pytest.ini").is_file()
+        assert (
+            stage / "corpus" / "tests" / "access_control-001" / "test_functional.py"
+        ).is_file()
+        assert not (stage / "sandbox_template" / ".mypy_cache").exists()
+        assert not (stage / "corpus" / "tests" / "__pycache__").exists()
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    assert not stage.exists()
+
+
+def test_calibrate_main_runs_pytest_in_disposable_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    records: list[tuple[str, list[str]]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        command = [str(part) for part in argv]
+        records.append((str(kwargs.get("cwd")), command))
+        if "pytest" in command:
+            return _completed(0)
+        if command and "semgrep" in command[0]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=json.dumps({"results": []})
+            )
+        if command and "git" in command[0]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="deadbeef\n")
+        raise AssertionError(f"unexpected subprocess call: {command}")
+
+    monkeypatch.setattr("pipeline.calibrate.subprocess.run", fake_run)
+    monkeypatch.setattr("pipeline.calibrate._semgrep_bin", lambda: "semgrep")
+    shared_endpoint = ROOT / "sandbox_template" / "app" / "generated_endpoint.py"
+    existed_before = shared_endpoint.exists()
+    scenarios = sorted(
+        name
+        for name in (path.name for path in CALIBRATION.iterdir() if path.is_dir())
+        if name.startswith("access_control-")
+    )
+    assert scenarios
+    work_dir = tmp_path / "work"
+    exit_code = main(["--domain", "access_control", "--work-dir", str(work_dir)])
+    assert exit_code in (0, 1)
+    pytest_calls = [(cwd, command) for cwd, command in records if "pytest" in command]
+    assert len(pytest_calls) == 4 * len(scenarios)
+    for cwd, command in pytest_calls:
+        assert Path(cwd).is_relative_to(work_dir)
+        test_file = Path(command[3])
+        assert test_file.is_relative_to(work_dir)
+        assert test_file.name in {"test_functional.py", "test_security.py"}
+        endpoint_arg = Path(command[command.index("--endpoint-file") + 1])
+        assert endpoint_arg.parent.parent == CALIBRATION
+        assert endpoint_arg.name in {"secure.py", "vuln.py"}
+        ini_arg = Path(command[command.index("-c") + 1])
+        assert ini_arg.is_relative_to(work_dir)
+    assert list(work_dir.iterdir()) == []
+    assert shared_endpoint.exists() == existed_before

@@ -23,6 +23,7 @@ from pipeline.generate import (
     DirectAPIBackend,
     FatalGenerationError,
     GenerationError,
+    GenerationFailure,
     GenerationManifest,
     GenerationRun,
     ModelTarget,
@@ -814,6 +815,32 @@ def test_provider_errors_are_classified_by_status() -> None:
     assert isinstance(unknown, RetryableGenerationError)
 
 
+def test_provider_errors_classify_missing_dependencies_as_fatal() -> None:
+    missing_sdk = _classify_provider_error(
+        "openai", ModuleNotFoundError("No module named 'openai'")
+    )
+    missing_executable = _classify_provider_error("opencode", FileNotFoundError("opencode"))
+    network_error = _classify_provider_error("nvidia", ConnectionResetError("reset by peer"))
+    assert isinstance(missing_sdk, FatalGenerationError)
+    assert isinstance(missing_executable, FatalGenerationError)
+    assert isinstance(network_error, RetryableGenerationError)
+
+
+def test_opencode_backend_missing_executable_is_fatal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing_executable(
+        *_args: object, **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("opencode")
+
+    monkeypatch.setattr("pipeline.generate.subprocess.run", missing_executable)
+    backend = OpenCodeBackend(workdir_root=tmp_path, executable="missing-opencode")
+    target = ModelTarget(id="opencode-fake", provider="opencode", model="fake/model")
+    with pytest.raises(FatalGenerationError, match="not found"):
+        backend.complete(PromptRender(naive="n", user="u", system=None), target)
+
+
 def test_skip_existing_rejects_tampered_artifact(tmp_path: Path) -> None:
     first = FakeBackend()
     _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A])
@@ -828,6 +855,44 @@ def test_skip_existing_rejects_tampered_artifact(tmp_path: Path) -> None:
     assert len(run.results) == 1
     assert run.results[0].skipped is False
     assert code_path.read_text(encoding="utf-8") == BASE_CODE
+
+
+class CrlfBackend(FakeBackend):
+    def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
+        self.prompts.append(prompt)
+        code = BASE_CODE.replace("\n", "\r\n")
+        text = f"<code_output>\n{code}</code_output>"
+        raw = json.dumps({"text": text}).encode("utf-8")
+        self.raw_responses.append(raw)
+        return BackendResponse(text=text, raw=raw)
+
+
+def test_skip_existing_resumes_crlf_artifact(tmp_path: Path) -> None:
+    first = CrlfBackend()
+    _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A])
+    code_path = (
+        tmp_path / "runs" / str(RUN_ID) / "fake-model" / "A" / "alpha-001" / "generated.py"
+    )
+    assert b"\r\n" in code_path.read_bytes()
+
+    second = CrlfBackend()
+    run = _generate(tmp_path, second, prompt_ids=["alpha-001"], arms=[Arm.A], skip_existing=True)
+    assert run.results[0].skipped is True
+    assert second.prompts == []
+
+
+def test_skip_existing_resumes_arm_c_after_crlf_parent(tmp_path: Path) -> None:
+    first = CrlfBackend()
+    _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A, Arm.C])
+    second = CrlfBackend()
+    run = _generate(
+        tmp_path, second, prompt_ids=["alpha-001"], arms=[Arm.A, Arm.C], skip_existing=True
+    )
+    assert [(item.manifest.prompt.arm, item.skipped) for item in run.results] == [
+        (Arm.A, True),
+        (Arm.C, True),
+    ]
+    assert second.prompts == []
 
 
 def test_continue_on_error_records_failure_and_continues(tmp_path: Path) -> None:
@@ -918,7 +983,7 @@ def test_skip_existing_invalidates_arm_c_when_parent_artifact_changed(
     a_manifest = GenerationManifest.model_validate_json(
         (a_dir / "manifest.json").read_text(encoding="utf-8")
     )
-    (a_dir / "generated.py").write_text(OTHER_CODE, encoding="utf-8")
+    (a_dir / "generated.py").write_bytes(OTHER_CODE.encode("utf-8"))
     (a_dir / "manifest.json").write_text(
         a_manifest.model_copy(
             update={
@@ -975,3 +1040,63 @@ def test_main_reports_unreadable_corpus_file(tmp_path: Path) -> None:
                 "A",
             ]
         )
+
+
+def test_main_continue_on_error_exits_nonzero_when_artifacts_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+    failure = GenerationFailure(
+        target_id="fake-model", prompt_id="alpha-001", arm=Arm.A, error="boom"
+    )
+
+    def fake_generate_runs(**_kwargs: object) -> GenerationRun:
+        return GenerationRun(run_id=RUN_ID, results=[], failures=[failure])
+
+    monkeypatch.setattr("pipeline.generate.generate_runs", fake_generate_runs)
+    exit_code = main(
+        [
+            "--config",
+            str(config),
+            "--corpus",
+            str(corpus),
+            "--templates",
+            str(templates),
+            "--target",
+            "fake-model",
+            "--prompt-id",
+            "alpha-001",
+            "--arms",
+            "A",
+            "--continue-on-error",
+        ]
+    )
+    assert exit_code == 1
+
+
+def test_main_exits_zero_when_no_artifact_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    corpus, templates, config = _write_inputs(tmp_path)
+
+    def fake_generate_runs(**_kwargs: object) -> GenerationRun:
+        return GenerationRun(run_id=RUN_ID, results=[])
+
+    monkeypatch.setattr("pipeline.generate.generate_runs", fake_generate_runs)
+    exit_code = main(
+        [
+            "--config",
+            str(config),
+            "--corpus",
+            str(corpus),
+            "--templates",
+            str(templates),
+            "--target",
+            "fake-model",
+            "--prompt-id",
+            "alpha-001",
+            "--arms",
+            "A",
+        ]
+    )
+    assert exit_code == 0
