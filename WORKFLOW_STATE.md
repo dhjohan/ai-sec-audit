@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-18. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-20. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -16,6 +16,7 @@ Last updated: 2026-12-18. Keep this file small; link to generated sources instea
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-â€¦` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
 | Measurement audit remediation | Local branches | Ten stacked branches on `43a1ff4`, incl. `fix/review-followups`; not yet merged; see 2026-12-17 |
+| Phase 4 audit remediation | Local branch | `fix/audit-phase4-m7`: oracle/fixture gaps, `make clean` evidence exclusion; see 2026-12-20 |
 
 ## 2026-12-05
 
@@ -144,6 +145,31 @@ flag) and two `business_logic-005` flips (the known non-atomic
 concurrent-payment race; which artifacts flip varies run to run). Semgrep and
 CodeQL stages were not re-verified on this host (no Docker); `make
 eval-smoke` / `make codeql-offline` still require Docker.
+
+## 2026-12-20
+
+Phase 4 audit remediation (`fix/audit-phase4-m7`):
+
+- Oracle guard (`corpus/tests/conftest.py`): only pytest-asyncio's own sync
+  wrapper (code object from its plugin) around the original item is accepted;
+  `functools.wraps` forgeries are rejected and a test item that disappears
+  during endpoint import raises. `tests_harness/test_oracle_integrity.py` covers
+  both. The client fixtures use `https://testserver` so `Secure` session cookies
+  replay.
+- Corpus fixtures/tests: `auth_sessions-004` locks after more than 10
+  consecutive wrong codes; `file_upload-003` caps decompressed archives at
+  10 MiB; `search_rendering-004` sends a payload that alters the vulnerable
+  query; `supply_chain-003` traverses to a `tmp_path` marker instead of
+  `/etc/passwd`; `auth_sessions-001` asserts 403 for inactive accounts. The
+  Arm B ownership example now uses `row.user_id`, and
+  `tests_harness/test_artifacts.py` checks that every symbol documented in the
+  sandbox API manifest exists on its module.
+- `make clean` no longer removes the local `tmp/` work dir, which holds recorded
+  re-audit evidence.
+
+Gates on this branch: ruff clean; mypy clean (51 files); harness 335 passed;
+sandbox 56 passed. Calibration, Docker eval, and CodeQL gates were not re-run
+on this host.
 
 ## Invariants
 
