@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass, field
@@ -80,7 +81,7 @@ def _first_error_text(root: ET.Element) -> str:
     for suite in root.iter("testsuite"):
         for child in suite:
             if child.tag == "error":
-                return (child.get("message") or "") + " " + (child.text or "")
+                return ((child.get("message") or "") + " " + (child.text or "")).strip()
     return ""
 
 
@@ -96,16 +97,32 @@ def _summary_run_id(summary_path: Path | None) -> str:
     return str(run_id) if run_id else "unknown"
 
 
+def _load_records(evaluations_path: Path) -> list[dict[str, Any]]:
+    """Parse the JSONL evaluation records, rejecting malformed input loudly."""
+    records: list[dict[str, Any]] = []
+    for number, line in enumerate(
+        evaluations_path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"{evaluations_path}:{number}: malformed JSON: {error}"
+            ) from error
+        if not isinstance(record, dict):
+            raise ValueError(f"{evaluations_path}:{number}: expected a JSON object")
+        records.append(record)
+    return records
+
+
 def build_taxonomy(
     evaluations_path: Path,
     evidence_root: Path,
     summary_path: Path | None = None,
 ) -> dict[str, object]:
-    records = [
-        json.loads(line)
-        for line in evaluations_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    records = _load_records(evaluations_path)
     buckets: dict[str, Bucket] = {}
     skipped: list[str] = []
     for record in records:
@@ -201,7 +218,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         summary = args.summary
-    report = build_taxonomy(args.evaluations, args.evidence_root, summary)
+    try:
+        report = build_taxonomy(args.evaluations, args.evidence_root, summary)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"ERROR: unreadable evaluation input: {error}", file=sys.stderr)
+        return 2
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print_table(report)

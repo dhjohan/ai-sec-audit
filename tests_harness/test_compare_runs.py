@@ -575,6 +575,17 @@ def test_generated_only_all_missing_yields_zero_rates() -> None:
             assert metric["rate"] == 0.0
 
 
+def test_summarize_summary_without_totals_omits_consistency_warnings() -> None:
+    summary: dict[str, Any] = {
+        "schema_version": "1.0.0",
+        "run_id": "no-totals",
+        "by_target": {"t1": {"artifacts": 3, "pass": 1}},
+        "missing_artifacts": [{"target_id": "t1", "arm": "A", "prompt_id": "p1"}],
+    }
+    result = summarize_summary(summary)
+    assert result["generated_only"]["warnings"] == []
+
+
 def test_generated_only_rates_rounded_to_four_decimals() -> None:
     baseline = _generated_only_summary(
         "b",

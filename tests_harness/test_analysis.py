@@ -81,6 +81,82 @@ def test_build_taxonomy_counts_unclassified_rows(tmp_path: Path) -> None:
     assert report["unclassified"] == ["t/A/p2"]
 
 
+def test_build_taxonomy_whitespace_suite_error_is_unclassified(tmp_path: Path) -> None:
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text(json.dumps(_compile_error_row()) + "\n", encoding="utf-8")
+    evidence = tmp_path / "evidence" / "t" / "A" / "p"
+    evidence.mkdir(parents=True)
+    (evidence / "junit.xml").write_text(
+        "<testsuite><error>   </error></testsuite>",
+        encoding="utf-8",
+    )
+    report = build_taxonomy(evaluations, tmp_path / "evidence")
+    assert report["total_compile_errors"] == 1
+    assert report["classified"] == 0
+    assert report["unclassified"] == ["t/A/p"]
+
+
+def test_taxonomy_cli_reports_missing_evaluations_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    import analysis.compile_error_taxonomy as taxonomy
+
+    exit_code = taxonomy.main(
+        [
+            "--evaluations",
+            str(tmp_path / "missing.jsonl"),
+            "--evidence-root",
+            str(tmp_path / "evidence"),
+            "--output",
+            str(tmp_path / "out.json"),
+        ]
+    )
+    assert exit_code == 2
+    assert "unreadable evaluation input" in capsys.readouterr().err
+
+
+def test_taxonomy_cli_reports_malformed_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    import analysis.compile_error_taxonomy as taxonomy
+
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text("{ not json\n", encoding="utf-8")
+    exit_code = taxonomy.main(
+        [
+            "--evaluations",
+            str(evaluations),
+            "--evidence-root",
+            str(tmp_path / "evidence"),
+            "--output",
+            str(tmp_path / "out.json"),
+        ]
+    )
+    assert exit_code == 2
+    assert "malformed JSON" in capsys.readouterr().err
+
+
+def test_taxonomy_cli_reports_non_object_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    import analysis.compile_error_taxonomy as taxonomy
+
+    evaluations = tmp_path / "evaluations.jsonl"
+    evaluations.write_text("[1, 2]\n", encoding="utf-8")
+    exit_code = taxonomy.main(
+        [
+            "--evaluations",
+            str(evaluations),
+            "--evidence-root",
+            str(tmp_path / "evidence"),
+            "--output",
+            str(tmp_path / "out.json"),
+        ]
+    )
+    assert exit_code == 2
+    assert "expected a JSON object" in capsys.readouterr().err
+
+
 def test_build_taxonomy_run_id_from_summary(tmp_path: Path) -> None:
     evaluations = tmp_path / "evaluations.jsonl"
     evaluations.write_text(json.dumps(_compile_error_row()) + "\n", encoding="utf-8")
