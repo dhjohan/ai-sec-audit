@@ -52,7 +52,7 @@ python -m pipeline.calibrate --output results/calibration_summary.json --history
 python -m pipeline.generate --target nvidia-nemotron-lightning --pilot
 ```
 
-Direct NVIDIA NIM targets read `NVIDIA_API_KEY` from the environment. Use `--continue-on-error` to record persistent per-artifact failures in the run summary instead of aborting the target.
+Direct NVIDIA NIM targets read `NVIDIA_API_KEY` from the environment. Use `--continue-on-error` to record persistent per-artifact failures in the run summary instead of aborting the target; the process exits 1 when any artifact failed so CI can tell a complete run from a partial one.
 
 ## Arms and artifacts
 

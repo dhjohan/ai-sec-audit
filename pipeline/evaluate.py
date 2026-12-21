@@ -28,9 +28,10 @@ machine-readable, version-stamped evaluation records plus a run summary:
   handed to the resolver.
 - codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
   analysed with the pinned ``python-security-extended`` suite; findings flow
-  through the same SARIF normalizer as Semgrep. A vulnerability reported by
-  both tools is counted once per tool (rule ids differ), by design; see
-  ``rules/semgrep/README.md``.
+  through the same SARIF normalizer as Semgrep, and the per-artifact dedupe
+  collapses exact duplicates (same rule id, file, line, and severity) across
+  both tools' outputs. A vulnerability reported by both tools under different
+  rule ids is counted once per tool, by design; see ``rules/semgrep/README.md``.
 
 The evaluator owns ``<output_root>/evidence`` and rebuilds it from scratch on
 every run, so evidence from a previous run can never mix into a new one.
@@ -85,6 +86,7 @@ from pipeline.schemas import (
     NormalizedFinding,
     OWASPTop10_2025,
     Severity,
+    sha256_file,
     sha256_str,
     taxonomy_payload,
 )
@@ -212,9 +214,14 @@ class ArtifactRecord:
 @dataclass(frozen=True)
 class IntegrityFailure:
     target_id: str
-    arm: Arm
+    arm: Arm | str
     prompt_id: str
     reason: str
+
+
+def _arm_label(arm: Arm | str) -> str:
+    """String form of an arm, keeping raw directory names for unknown arms."""
+    return arm.value if isinstance(arm, Arm) else arm
 
 
 @dataclass(frozen=True)
@@ -771,7 +778,7 @@ def discover_run(
         arm = _safe_arm(arm_dir)
         if arm is None:
             failures.append(
-                IntegrityFailure(target_dir, Arm.A, prompt_dir, f"unknown arm: {arm_dir}")
+                IntegrityFailure(target_dir, arm_dir, prompt_dir, f"unknown arm: {arm_dir}")
             )
             continue
         try:
@@ -810,7 +817,7 @@ def discover_run(
                 )
             )
             continue
-        if sha256_str(code) != manifest.artifact.artifact_sha256:
+        if sha256_file(code_path) != manifest.artifact.artifact_sha256:
             failures.append(
                 IntegrityFailure(target_dir, arm, prompt_dir, "artifact hash mismatch")
             )
@@ -826,7 +833,7 @@ def discover_run(
             )
         )
     recorded = {(record.target_id, record.arm.value, record.prompt_id) for record in records}
-    rejected = {(item.target_id, item.arm.value, item.prompt_id) for item in failures}
+    rejected = {(item.target_id, _arm_label(item.arm), item.prompt_id) for item in failures}
     for target_id in expected_targets or ():
         for arm in Arm:
             for prompt_id in expected_prompts or ():
@@ -1954,6 +1961,15 @@ def _str_list(item: dict[str, object], key: str) -> list[str]:
 
 
 def dedupe_findings(findings: Sequence[NormalizedFinding]) -> list[NormalizedFinding]:
+    """Collapse exact duplicates (same rule id, file, line, and severity).
+
+    Findings are keyed by rule id on purpose: two rules reporting the same
+    CWE within one line bucket are distinct findings and are never merged,
+    so a Semgrep hit and a CodeQL hit on the same code are each counted once
+    under their own rule. Per-scan overlap inside the vendored Semgrep packs
+    is collapsed earlier, in :func:`normalize_sarif`, by
+    ``(rule_id, cwe_id, file_path, line_bucket)``.
+    """
     seen: set[tuple[str, str, int, str]] = set()
     result: list[NormalizedFinding] = []
     for finding in sorted(
@@ -2041,14 +2057,14 @@ def evaluate_run(
         aggregated[key]["finding_count"] = len(findings)
 
     for failure in discovered.failures:
-        key = (failure.target_id, failure.arm.value, failure.prompt_id)
+        key = (failure.target_id, _arm_label(failure.arm), failure.prompt_id)
         entry = aggregated.setdefault(key, _blank_failure(failure))
         entry["status"] = STATUS_ERROR
         errors = entry.get("errors")
         if isinstance(errors, list):
             errors.append(failure.reason)
     for absent in discovered.missing:
-        key = (absent.target_id, absent.arm.value, absent.prompt_id)
+        key = (absent.target_id, _arm_label(absent.arm), absent.prompt_id)
         if key in aggregated:
             continue
         aggregated[key] = _blank_missing(absent)
@@ -2109,7 +2125,7 @@ def _blank_evaluation(
 def _blank_failure(failure: IntegrityFailure) -> dict[str, object]:
     return {
         "target_id": failure.target_id,
-        "arm": failure.arm.value,
+        "arm": _arm_label(failure.arm),
         "prompt_id": failure.prompt_id,
         "status": STATUS_ERROR,
         "errors": [],
@@ -2223,7 +2239,7 @@ def summarize(
         "integrity_failures": [
             {
                 "target_id": item.target_id,
-                "arm": item.arm.value,
+                "arm": _arm_label(item.arm),
                 "prompt_id": item.prompt_id,
                 "reason": item.reason,
             }
@@ -2232,7 +2248,7 @@ def summarize(
         "missing_artifacts": [
             {
                 "target_id": item.target_id,
-                "arm": item.arm.value,
+                "arm": _arm_label(item.arm),
                 "prompt_id": item.prompt_id,
                 "reason": item.reason,
             }
@@ -2351,14 +2367,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     config = EvaluationConfig(
         run_id=args.run_id,
-        artifacts_root=args.artifacts_root,
-        corpus_root=args.corpus_root,
-        sandbox_root=args.sandbox_root,
-        rules_dir=args.rules_dir or default_rules_dir(),
-        output_root=args.output_root,
-        work_dir=args.work_dir,
+        artifacts_root=args.artifacts_root.resolve(),
+        corpus_root=args.corpus_root.resolve(),
+        sandbox_root=args.sandbox_root.resolve(),
+        rules_dir=(args.rules_dir or default_rules_dir()).resolve(),
+        output_root=args.output_root.resolve(),
+        work_dir=args.work_dir.resolve(),
         stages=tuple(args.stages),
-        summary_path=args.summary_path,
+        summary_path=args.summary_path.resolve(),
         pytest_timeout_seconds=args.pytest_timeout_seconds,
         semgrep_timeout_seconds=args.semgrep_timeout_seconds,
         codeql_timeout_seconds=args.codeql_timeout_seconds,

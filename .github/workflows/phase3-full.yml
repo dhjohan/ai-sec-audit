@@ -60,16 +60,36 @@ jobs:
         env:
           ZIP_URL: ${{ inputs.artifacts_zip_url }}
           ZIP_SHA256: ${{ inputs.zip_sha256 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          curl -fsSL "$ZIP_URL" -o /tmp/artifacts.zip
+          auth_args=()
+          case "$ZIP_URL" in
+            https://github.com/*|https://raw.githubusercontent.com/*)
+              auth_args=(-H "Authorization: Bearer $GH_TOKEN")
+              ;;
+          esac
+          curl -fsSL "${auth_args[@]}" "$ZIP_URL" -o /tmp/artifacts.zip
           ( cd /tmp && sha256sum artifacts.zip > artifacts.zip.sha256 )
           test "$(cut -d' ' -f1 /tmp/artifacts.zip.sha256)" = "$ZIP_SHA256" \
             || { echo "artifacts zip sha256 mismatch: expected $ZIP_SHA256, got $(cut -d' ' -f1 /tmp/artifacts.zip.sha256)" >&2; exit 1; }
           echo "artifacts zip verified: $ZIP_SHA256"
           mkdir -p artifacts
           unzip -q /tmp/artifacts.zip -d artifacts
-          test -d "artifacts/runs/$RUN_ID"
+          if [ ! -d artifacts/runs ]; then
+            nested="$(find artifacts -mindepth 2 -maxdepth 2 -type d -name runs -print -quit)"
+            if [ -n "$nested" ]; then
+              wrapper="${nested%/runs}"
+              echo "zip nests the tree under ${wrapper#artifacts/}; flattening into artifacts/"
+              cp -R "$wrapper"/. artifacts/
+              rm -rf "$wrapper"
+            fi
+          fi
+          if [ ! -d "artifacts/runs/$RUN_ID" ]; then
+            echo "artifacts/runs/$RUN_ID missing after extraction; top-level contents:" >&2
+            find artifacts -mindepth 1 -maxdepth 2 | head -50 >&2
+            exit 1
+          fi
           find "artifacts/runs/$RUN_ID" -name manifest.json | wc -l
 
       - name: Build pinned eval image and run full evaluation

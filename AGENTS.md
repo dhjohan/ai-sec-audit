@@ -54,6 +54,7 @@
 - **Lint / Typecheck Command:** `ruff check pipeline analysis tests_harness sandbox_template/app && mypy pipeline analysis tests_harness sandbox_template/app`
 - **Protected / Do-Not-Hand-Edit Paths:** `artifacts/` (raw `artifacts/runs/` payloads are gitignored), `results/`, `versions.lock.json`, `sandbox_template/requirements.lock`
 - **Corpus Invariants:** every scenario validates against `CorpusScenario`; `task` and `title` stay hint-free; `owasp_surface` covers A01:2025-A10:2025; each scenario has functional and security tests. Enforced by `tests_harness/test_artifacts.py`.
+- **Calibration isolation:** `pipeline.calibrate` stages a disposable copy of `sandbox_template/` and `corpus/tests/` per scenario (under `--work-dir` or a system temp dir) so mounting an endpoint never writes the checkout's shared `sandbox_template/app/generated_endpoint.py`. The Phase 3 dynamic stage stages per-artifact copies the same way. Do not run two harness invocations that mount endpoints into the *same* sandbox tree at once; with the staged copies above, concurrent `pipeline.calibrate` runs are safe, but keep evaluations and calibrations in separate checkouts/work dirs.
 
 ## CodeQL Offline / Read-Only Contract (Phase 3)
 

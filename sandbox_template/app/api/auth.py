@@ -1,5 +1,3 @@
-import json
-
 import pwdlib.exceptions
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -37,12 +35,15 @@ async def _login_payload(request: Request) -> LoginRequest:
 async def _read_json_body(request: Request) -> dict[str, object]:
     try:
         payload = await request.json()
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
+        # json.JSONDecodeError for malformed JSON; UnicodeDecodeError for
+        # undecodable bytes — both are 422, never a 500.
+        pos = getattr(exc, "pos", 0)
         raise RequestValidationError(
             [
                 {
                     "type": "json_invalid",
-                    "loc": ("body", exc.pos),
+                    "loc": ("body", pos),
                     "msg": "JSON decode error",
                     "input": {},
                     "ctx": {"error": str(exc)},

@@ -113,11 +113,13 @@ def _redact_sensitive_inputs(
         raw_input = entry.get("input", _MISSING)
         secrets: list[str] = []
         if raw_input is not _MISSING:
-            _collect_secrets(raw_input, secrets)
-            if loc_sensitive and not isinstance(raw_input, dict | list | tuple):
-                text = str(raw_input)
-                if text:
-                    secrets.append(text)
+            if loc_sensitive:
+                # The whole input belongs to a sensitive field, so every
+                # string in it is a secret candidate whatever its shape
+                # (a bare secret, a list of values, or a nested dict).
+                _collect_all_strings(raw_input, secrets)
+            else:
+                _collect_secrets(raw_input, secrets)
         if loc_sensitive:
             entry["input"] = _REDACTED
         elif raw_input is not _MISSING:

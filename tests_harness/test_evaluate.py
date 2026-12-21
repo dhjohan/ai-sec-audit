@@ -25,6 +25,7 @@ from pipeline.evaluate import (
     CommandResult,
     EvaluationConfig,
     EvaluationInputError,
+    _arm_label,
     _as_int,
     _git_commit,
     _staged_module_name,
@@ -131,7 +132,7 @@ def _write_artifact(
 ) -> Path:
     artifact_dir = root / str(RUN_ID) / target / arm.value / prompt_id
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    (artifact_dir / "generated.py").write_text(code, encoding="utf-8")
+    (artifact_dir / "generated.py").write_bytes(code.encode("utf-8"))
     body = manifest or _manifest(target, arm, prompt_id)
     if manifest is None:
         body = body.model_copy(
@@ -489,6 +490,15 @@ def test_discover_run_flags_hash_mismatch(tmp_path: Path) -> None:
     assert [failure.reason for failure in discovered.failures] == ["artifact hash mismatch"]
 
 
+def test_discover_run_accepts_crlf_artifact(tmp_path: Path) -> None:
+    code = CODE.replace("\n", "\r\n")
+    artifact_dir = _write_artifact(tmp_path, code=code)
+    (artifact_dir / "generated.py").write_bytes(code.encode("utf-8"))
+    discovered = discover_run(tmp_path / str(RUN_ID))
+    assert [record.prompt_id for record in discovered.records] == ["access_control-001"]
+    assert discovered.failures == []
+
+
 def test_discover_run_rejects_run_id_mismatch(tmp_path: Path) -> None:
     _write_artifact(
         tmp_path,
@@ -525,6 +535,7 @@ def test_discover_run_rejects_unknown_arm(tmp_path: Path) -> None:
     reasons = [failure.reason for failure in discovered.failures]
     assert len(reasons) == 1
     assert reasons[0].startswith("unknown arm: X")
+    assert discovered.failures[0].arm == "X"
 
 
 def test_discover_run_rejects_invalid_manifest(tmp_path: Path) -> None:
@@ -1478,6 +1489,12 @@ def test_dedupe_findings_orders_deterministically() -> None:
     assert dedupe_findings([late, other, early]) == [early, other, late]
 
 
+def test_dedupe_findings_keeps_different_rules_at_same_location() -> None:
+    first = _finding(rule_id="rule-a", line_start=10)
+    second = _finding(rule_id="rule-b", line_start=11)
+    assert dedupe_findings([first, second]) == [first, second]
+
+
 def test_command_builders(tmp_path: Path) -> None:
     record = ArtifactRecord(
         target_id="nvidia-nemotron-lightning",
@@ -1752,6 +1769,34 @@ def test_stage_dynamic_stages_junit_outside_evidence(tmp_path: Path) -> None:
     assert call["env"] == {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
+def test_stage_dynamic_ignores_stale_junit_scratch(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    scratch = (
+        config.work_dir.resolve()
+        / "junit"
+        / f"{record.target_id}-{record.arm.value}-{record.prompt_id}.xml"
+    )
+    scratch.parent.mkdir(parents=True, exist_ok=True)
+    scratch.write_bytes(_junit(functional=2, security=2))
+    runner = _FakeRunner(lambda _argv, _env: CommandResult(4, "", "usage error", 3))
+    outcome = stage_dynamic(record, config, runner)
+    assert outcome.record["status"] == STATUS_ERROR
+    assert outcome.record["error_detail"] == "junit xml missing"
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert any("pytest exited 4" in str(item) for item in errors)
+    assert not scratch.exists()
+
+
 def test_sanitized_child_env_drops_provider_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2019,7 +2064,7 @@ def test_discover_run_flags_empty_artifact_directory(tmp_path: Path) -> None:
         expected_prompts=("access_control-001",),
     )
     reasons = {
-        (item.target_id, item.arm.value, item.prompt_id): item.reason
+        (item.target_id, _arm_label(item.arm), item.prompt_id): item.reason
         for item in discovered.missing
     }
     assert (
@@ -2083,6 +2128,17 @@ def test_main_rejects_missing_run(tmp_path: Path, capsys: pytest.CaptureFixture)
     exit_code = main(["--run-id", str(RUN_ID), "--artifacts-root", str(tmp_path)])
     assert exit_code == 2
     assert "run directory not found" in capsys.readouterr().err
+
+
+def test_main_resolves_relative_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    exit_code = main(["--run-id", str(RUN_ID), "--artifacts-root", "runs"])
+    assert exit_code == 2
+    err = capsys.readouterr().err
+    assert "run directory not found" in err
+    assert str(tmp_path.resolve() / "runs" / str(RUN_ID)) in err
 
 
 class _MixedChecker:

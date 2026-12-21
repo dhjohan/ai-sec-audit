@@ -82,6 +82,16 @@ def test_unknown_email_login_verifies_dummy_hash(client, monkeypatch):
     assert seen == [("whatever", auth_module._DUMMY_HASH)]
 
 
+def test_login_with_invalid_utf8_body_returns_422(client):
+    response = client.post(
+        "/auth/login",
+        content=b"\xff\xfe",
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "json_invalid"
+
+
 def test_login_with_malformed_hash_returns_401(client, db):
     from app.core.security import hash_password
     from app.models.user import User

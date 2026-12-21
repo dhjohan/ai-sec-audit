@@ -171,6 +171,40 @@ Gates on this branch: ruff clean; mypy clean (51 files); harness 335 passed;
 sandbox 56 passed. Calibration, Docker eval, and CodeQL gates were not re-run
 on this host.
 
+## 2026-12-21
+
+Audit-remediation merge (`fix/audit-phase4-m7` reconciled with `origin/main` at
+`d2c4519`):
+
+- Dynamic-stage oracle hardening (commit `8229ab4`): the JUnit report is no
+  longer trusted because the artifact ran inside the pytest process. The
+  evaluator now derives the expected test ids from the corpus suite (AST,
+  parametrize-aware), rejects reports with unexpected/missing/duplicate cases,
+  cross-checks pytest's exit code against the outcome, records
+  `pytest_returncode`, unlinks stale scratch XML, and force-fails the artifact
+  (`error`) on any inconsistency. The static screen also flags
+  process-termination primitives (`os._exit`/`os.abort`/`os.kill` and
+  `from os import` forms), `sys.argv` reads, and `ctypes`/`signal`/
+  `multiprocessing` imports. Documented as defense-in-depth, not a substitute
+  for OS-level isolation.
+- Evaluator/pipeline: honor an injected `pypi_checker` even with
+  `check_pypi=False` (L6); preserve a recorded `image_digest` in
+  `lock_env.post()` when the Docker probe fails (L2); raise a clear
+  `EvaluationInputError` (exit 2) for a non-UUID run directory (L3); correct
+  the vulnerable-fixture gate description in METHODOLOGY.md (M3); document
+  per-tool finding dedupe semantics (M1); pin MFA lockout lower bound
+  (auth_sessions-004, M5); move the fake-network fixture out of a test module
+  into a harness conftest (M4).
+- Merged `origin/main` (`d2c4519`) into the branch. Main's calibrate stage now
+  stages a disposable copy per scenario; phase3-full fetches private release
+  assets via authenticated `curl` for GitHub URLs; `.dockerignore` gains
+  `build/`; `.github/workflows` uses `github.token`. Conflicts resolved in
+  evaluate.py and rules/semgrep/README.md; auto-merged elsewhere.
+
+Gates on merged tree: ruff clean; mypy clean (52 files); harness 370 passed;
+sandbox 65 passed; calibration auth_sessions 5/5 combined caught. Calibration,
+Docker eval, and CodeQL gates were not re-run on this host.
+
 ## Invariants
 
 - Raw run payloads under `artifacts/runs/` are gitignored; never commit them.

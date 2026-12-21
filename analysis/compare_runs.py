@@ -344,17 +344,19 @@ def summarize_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             "generated_only_artifacts": denominator,
             **generated_rates,
         }
-    if raw_by_target and target_artifact_sum != totals_artifacts:
-        warnings.append(
-            f"per-target artifacts sum {target_artifact_sum} != "
-            f"totals.artifacts {totals_artifacts}"
-        )
-    if missing_by_target is not None and (totals_missing > 0 or missing_by_target):
-        attributed_missing = sum(missing_by_target.values())
-        if attributed_missing != totals_missing:
+    if raw_totals is not None:
+        if raw_by_target and target_artifact_sum != totals_artifacts:
             warnings.append(
-                f"attributed missing {attributed_missing} != totals.missing {totals_missing}"
+                f"per-target artifacts sum {target_artifact_sum} != "
+                f"totals.artifacts {totals_artifacts}"
             )
+        if missing_by_target is not None and (totals_missing > 0 or missing_by_target):
+            attributed_missing = sum(missing_by_target.values())
+            if attributed_missing != totals_missing:
+                warnings.append(
+                    f"attributed missing {attributed_missing} != "
+                    f"totals.missing {totals_missing}"
+                )
     generated_only = _generated_only_run(totals)
     generated_only["warnings"] = warnings
     return {

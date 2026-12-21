@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 _PLACEHOLDER_SECRET = "dev-secret-change-in-prod"
+_MIN_SECRET_LENGTH = 32
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off"})
 
@@ -46,6 +47,11 @@ class Settings:
         if secret == _PLACEHOLDER_SECRET:
             raise ValueError(
                 "SECRET_KEY still holds the known placeholder value; set a unique secret"
+            )
+        if len(secret) < _MIN_SECRET_LENGTH:
+            raise ValueError(
+                f"SECRET_KEY must be at least {_MIN_SECRET_LENGTH} characters; "
+                "set a unique random secret"
             )
 
 
