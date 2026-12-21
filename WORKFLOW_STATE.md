@@ -206,9 +206,9 @@ Audit-remediation merge (`fix/audit-phase4-m7` reconciled with `origin/main` at
   PR #73 opened against `main`.
 
 Gates on merged tree: ruff clean; mypy clean (52 files); harness 370 passed;
-sandbox 65 passed; calibration auth_sessions 5/5 combined caught (only that
-domain re-run). Full calibration, Docker eval, and CodeQL gates were not
-re-run on this host (no Docker).
+sandbox 65 passed; full-corpus calibration 50/50 combined caught (SAST 10/50,
+DAST 50/50) at `ce9e431`. Docker eval and CodeQL gates were not re-run on this
+host (no Docker).
 
 ## Invariants
 
