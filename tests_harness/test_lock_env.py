@@ -144,6 +144,38 @@ def test_post_write_is_atomic_round_trip(
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def test_post_preserves_recorded_digest_when_probe_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _tmp_lock(tmp_path, monkeypatch)
+    recorded = "sha256:" + "b" * 64
+    seed = json.loads(lock.read_text(encoding="utf-8"))
+    seed["image_digest"] = recorded
+    lock.write_text(json.dumps(seed), encoding="utf-8")
+    probes, packs = _stub_inputs(tmp_path, monkeypatch)
+
+    def _missing(*_args: Any, **_kwargs: Any) -> str:
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr("pipeline.lock_env.subprocess.check_output", _missing)
+    data = lock_env.post(probes, packs)
+    assert data["image_digest"] == recorded
+
+
+def test_post_records_unknown_digest_when_nothing_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tmp_lock(tmp_path, monkeypatch)
+    probes, packs = _stub_inputs(tmp_path, monkeypatch)
+
+    def _missing(*_args: Any, **_kwargs: Any) -> str:
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr("pipeline.lock_env.subprocess.check_output", _missing)
+    data = lock_env.post(probes, packs)
+    assert data["image_digest"] == "unknown"
+
+
 def test_write_lock_failure_preserves_existing_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

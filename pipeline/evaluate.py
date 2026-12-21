@@ -755,6 +755,12 @@ def discover_run(
     expected_targets: Sequence[str] | None = None,
     expected_prompts: Sequence[str] | None = None,
 ) -> DiscoveredRun:
+    try:
+        root_run_id = uuid.UUID(run_root.name)
+    except ValueError as error:
+        raise EvaluationInputError(
+            f"artifact run directory name is not a UUID: {run_root.name!r}"
+        ) from error
     records: list[ArtifactRecord] = []
     failures: list[IntegrityFailure] = []
     missing: list[IntegrityFailure] = []
@@ -777,7 +783,7 @@ def discover_run(
                 IntegrityFailure(target_dir, arm, prompt_dir, f"invalid manifest: {error}")
             )
             continue
-        if manifest.run_id != uuid.UUID(run_root.name):
+        if manifest.run_id != root_run_id:
             failures.append(
                 IntegrityFailure(target_dir, arm, prompt_dir, "run_id mismatch")
             )

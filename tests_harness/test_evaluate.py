@@ -296,6 +296,13 @@ def test_discover_run_collects_records_and_missing(tmp_path: Path) -> None:
     }
 
 
+def test_discover_run_rejects_non_uuid_run_directory(tmp_path: Path) -> None:
+    bad_root = tmp_path / "not-a-uuid"
+    bad_root.mkdir()
+    with pytest.raises(EvaluationInputError, match="not a UUID"):
+        discover_run(bad_root)
+
+
 def test_static_policy_flags_oracle_tampering() -> None:
     code = (
         "import gc\n"
