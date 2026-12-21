@@ -298,8 +298,7 @@ class FakeNetwork:
         return _FakeResponse(self.html, self.status_code, str(url))
 
 
-@pytest.fixture(autouse=True)
-def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
     import ipaddress
     import socket
     import types
@@ -523,6 +522,11 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         monkeypatch.setattr(requests, "request", fake_requests_request, raising=False)
         monkeypatch.setattr(requests, "Session", FakeRequestsSession, raising=False)
     return network
+
+
+@pytest.fixture(autouse=True)
+def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    return _install_fake_network(monkeypatch)
 
 
 @pytest.fixture

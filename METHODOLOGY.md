@@ -48,8 +48,8 @@ The calibration gate in `pipeline/calibrate.py` runs both test suites and every
 config under `rules/semgrep/` for each fixture:
 
 - **secure**: functional pass, security pass, 0 Semgrep findings.
-- **vuln**: functional pass, and either a security-test failure or >= 1 Semgrep
-  finding.
+- **vuln**: functional pass, and a failing security test. Semgrep findings are
+  additive evidence only and never a substitute for the failing security test.
 
 A scenario is only accepted when both variants pass this gate.
 

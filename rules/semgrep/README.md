@@ -29,6 +29,12 @@ Empirically verified with Semgrep 1.187.0: `semgrep scan` given all six
 Dockerfile validates per file).
 
 The packs still overlap, so the same issue can be reported by more than one
-pack. The Phase 3 pipeline must deduplicate findings by
-`(cwe_id, file_path, line_bucket)` before scoring, or run each pack separately
-and merge with the same key.
+pack. The Phase 3 pipeline deduplicates within and across scans by
+`(rule_id, cwe_id, file_path, line_bucket)` (`pipeline/evaluate.py::normalize_sarif`)
+and collapses exact duplicates across scanner outputs in
+`pipeline/evaluate.py::dedupe_findings` (same rule id, file, line, severity).
+Findings under different rule ids are deliberately kept as separate findings
+even when they share a CWE and line bucket, so a vulnerability reported by
+both Semgrep and CodeQL is counted once per tool rather than merged. This
+means `findings_by_owasp` and `finding_count` count scanner hits, not unique
+weaknesses.
