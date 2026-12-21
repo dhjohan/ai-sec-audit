@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-20. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-21. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -15,8 +15,8 @@ Last updated: 2026-12-20. Keep this file small; link to generated sources instea
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-â€¦` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
-| Measurement audit remediation | Local branches | Ten stacked branches on `43a1ff4`, incl. `fix/review-followups`; not yet merged; see 2026-12-17 |
-| Phase 4 audit remediation | Local branch | `fix/audit-phase4-m7`: oracle/fixture gaps, `make clean` evidence exclusion; see 2026-12-20 |
+| Measurement audit remediation | Merged | Audit remediation merged via PRs #69-#72 (stacked branches, 2026-12-17); see 2026-12-17 and 2026-12-18 |
+| Phase 4 audit remediation | PR open | PR #73 (`fix/audit-phase4-m7`): oracle/fixture gaps, `make clean` evidence exclusion, dynamic-oracle hardening, L2/L3; merged with `origin/main` at d2c4519; see 2026-12-20/21 |
 
 ## 2026-12-05
 
@@ -176,7 +176,7 @@ on this host.
 Audit-remediation merge (`fix/audit-phase4-m7` reconciled with `origin/main` at
 `d2c4519`):
 
-- Dynamic-stage oracle hardening (commit `8229ab4`): the JUnit report is no
+- Dynamic-stage oracle hardening (commit `f1a053f`): the JUnit report is no
   longer trusted because the artifact ran inside the pytest process. The
   evaluator now derives the expected test ids from the corpus suite (AST,
   parametrize-aware), rejects reports with unexpected/missing/duplicate cases,
@@ -200,10 +200,15 @@ Audit-remediation merge (`fix/audit-phase4-m7` reconciled with `origin/main` at
   assets via authenticated `curl` for GitHub URLs; `.dockerignore` gains
   `build/`; `.github/workflows` uses `github.token`. Conflicts resolved in
   evaluate.py and rules/semgrep/README.md; auto-merged elsewhere.
+- Pushed as `f888e86..5d9130a`; the three branch commits were re-created via
+  `git commit-tree` with the GitHub noreply author/committer email (trees,
+  messages, dates unchanged) to satisfy GitHub's email-privacy push protection.
+  PR #73 opened against `main`.
 
 Gates on merged tree: ruff clean; mypy clean (52 files); harness 370 passed;
-sandbox 65 passed; calibration auth_sessions 5/5 combined caught. Calibration,
-Docker eval, and CodeQL gates were not re-run on this host.
+sandbox 65 passed; calibration auth_sessions 5/5 combined caught (only that
+domain re-run). Full calibration, Docker eval, and CodeQL gates were not
+re-run on this host (no Docker).
 
 ## Invariants
 
