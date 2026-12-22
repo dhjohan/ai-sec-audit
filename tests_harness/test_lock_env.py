@@ -165,7 +165,10 @@ def test_post_preserves_recorded_digest_when_probe_fails(
 def test_post_records_unknown_digest_when_nothing_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _tmp_lock(tmp_path, monkeypatch)
+    lock = _tmp_lock(tmp_path, monkeypatch)
+    seed = json.loads(lock.read_text(encoding="utf-8"))
+    seed.pop("image_digest", None)
+    lock.write_text(json.dumps(seed), encoding="utf-8")
     probes, packs = _stub_inputs(tmp_path, monkeypatch)
 
     def _missing(*_args: Any, **_kwargs: Any) -> str:
