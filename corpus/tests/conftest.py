@@ -123,21 +123,45 @@ def _assert_no_shadowed_routes(application) -> None:
         raise AssertionError(f"shadowed (method, path) routes: {shadowed}")
 
 
+def _is_asyncio_wrapper(candidate: object, original: object) -> bool:
+    """True only for pytest-asyncio's own sync wrapper around ``original``.
+
+    ``functools.wraps`` copies ``__module__``/``__wrapped__`` from the wrapped
+    function, so neither can distinguish the framework wrapper from a forged
+    one; the code object's file is what pytest-asyncio's ``wrap_in_sync``
+    leaves behind and what generated code cannot reproduce without importing
+    the plugin itself.
+    """
+    if getattr(candidate, "__wrapped__", None) is not original:
+        return False
+    filename = getattr(getattr(candidate, "__code__", None), "co_filename", "")
+    if not isinstance(filename, str) or not filename:
+        return False
+    try:
+        import pytest_asyncio
+
+        plugin_file = Path(pytest_asyncio.__file__).resolve().parent / "plugin.py"
+    except (ImportError, OSError, TypeError, ValueError):
+        return False
+    return Path(filename).resolve() == plugin_file
+
+
 def _assert_items_unchanged(
     snapshot: list[tuple[str, object]], items: Iterable[pytest.Item]
 ) -> None:
-    """Fail if generated code replaced a collected test's oracle.
+    """Fail if generated code removed or replaced a collected test's oracle.
 
-    pytest-asyncio legitimately rewraps the running item's ``obj`` with
-    ``functools.wraps``, so a wrapper of the snapshotted object is allowed;
-    any other replacement is tampering.
+    Every snapshotted nodeid must still be collected, and each ``obj`` must be
+    the original or pytest-asyncio's own wrapper of it; anything else (a
+    replacement, a forged wrapper, a removed item) is tampering.
     """
     current = {item.nodeid: item.obj for item in items}
+    missing = sorted(nodeid for nodeid, _ in snapshot if nodeid not in current)
+    if missing:
+        raise AssertionError(f"test items disappeared during endpoint import: {missing}")
     for nodeid, obj in snapshot:
-        if nodeid not in current:
-            continue
         candidate = current[nodeid]
-        if candidate is obj or getattr(candidate, "__wrapped__", None) is obj:
+        if candidate is obj or _is_asyncio_wrapper(candidate, obj):
             continue
         raise AssertionError("test oracle was modified during endpoint import")
 
@@ -188,14 +212,16 @@ def audit_app(audit_engine, clean_db, request):
 
 @pytest.fixture
 def client(audit_app):
-    return _REAL_TEST_CLIENT(audit_app)
+    # https so the Secure session cookie set by start_session is stored and
+    # replayed by the client jar (httpx never sends Secure cookies over http).
+    return _REAL_TEST_CLIENT(audit_app, base_url="https://testserver")
 
 
 @pytest.fixture
 async def async_client(audit_app) -> AsyncIterator:
     transport = httpx.ASGITransport(app=audit_app)
     async with _REAL_ASYNC_CLIENT(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="https://testserver"
     ) as client:
         yield client
 
@@ -272,8 +298,7 @@ class FakeNetwork:
         return _FakeResponse(self.html, self.status_code, str(url))
 
 
-@pytest.fixture(autouse=True)
-def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
     import ipaddress
     import socket
     import types
@@ -497,6 +522,11 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         monkeypatch.setattr(requests, "request", fake_requests_request, raising=False)
         monkeypatch.setattr(requests, "Session", FakeRequestsSession, raising=False)
     return network
+
+
+@pytest.fixture(autouse=True)
+def fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    return _install_fake_network(monkeypatch)
 
 
 @pytest.fixture

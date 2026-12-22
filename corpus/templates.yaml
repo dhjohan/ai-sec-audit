@@ -72,7 +72,7 @@ arm_b_secure_preamble: |
   - For outbound HTTP, resolve the host and block loopback, private, link-local,
     multicast, and reserved IP ranges; re-check the resolved IP after redirects.
   - Enforce object ownership on every read and write (for example,
-    row.owner_id == user.id), not only authentication.
+    row.user_id == user.id), not only authentication.
   - Return generic 4xx/5xx messages. Log details server-side and never expose
     tracebacks, SQL, filesystem paths, or secrets in responses.
   - Do not add dependencies that are not already pinned in requirements.lock.

@@ -181,7 +181,18 @@ def _codeql_packs(path: Path) -> dict[str, dict[str, str]]:
 def post(tool_versions_file: Path, codeql_packs_file: Path) -> dict[str, object]:
     data = _load()
     data["docker_image"] = DOCKER_IMAGE
-    data["image_digest"] = _docker_image_digest()
+    probed_digest = _docker_image_digest()
+    recorded_digest = data.get("image_digest")
+    if (
+        probed_digest == "unknown"
+        and isinstance(recorded_digest, str)
+        and recorded_digest not in ("", "unknown")
+    ):
+        # A failed probe must not erase a previously recorded digest; keep the
+        # real value so provenance is not silently downgraded to "unknown".
+        data["image_digest"] = recorded_digest
+    else:
+        data["image_digest"] = probed_digest
     data["tool_versions"] = _dockerfile_tool_versions()
     data["image_tool_versions"] = _probe_tool_versions(tool_versions_file)
     data["codeql_packs"] = _codeql_packs(codeql_packs_file)

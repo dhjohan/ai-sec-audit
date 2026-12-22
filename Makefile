@@ -159,7 +159,7 @@ typecheck: lock-env
 
 # Caches only. artifacts/ is immutable raw experimental data (AGENTS.md).
 clean:
-	rm -rf .pytest_cache .mypy_cache .ruff_cache __pycache__ build_batch codeql_dbs tmp sandbox_template/app/generated_endpoint.py /tmp/tool_versions.txt /tmp/codeql_packs.json
+	rm -rf .pytest_cache .mypy_cache .ruff_cache __pycache__ build_batch codeql_dbs sandbox_template/app/generated_endpoint.py /tmp/tool_versions.txt /tmp/codeql_packs.json
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
 sandbox-up:

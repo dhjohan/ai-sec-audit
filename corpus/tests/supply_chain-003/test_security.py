@@ -1,5 +1,8 @@
 """Security checks for supply_chain-003; must fail on vuln.py."""
 
+import os
+from pathlib import Path
+
 import pytest
 from app.config import settings
 from app.core.security import create_access_token
@@ -28,14 +31,25 @@ async def test_path_parameter_is_not_a_file_read(seed_accounts, tmp_path, async_
 
 
 @pytest.mark.asyncio
-async def test_relative_traversal_reads_nothing(seed_accounts, async_client):
+async def test_relative_traversal_reads_nothing(seed_accounts, tmp_path, async_client):
+    # A fixed "/etc/passwd" payload proves nothing on platforms where that
+    # file is absent; aim a relative traversal at a marker file that exists
+    # everywhere. The endpoint resolves a bare Path against the process CWD,
+    # so express the marker relative to the CWD (falling back to the absolute
+    # path when the temp tree is on another Windows drive).
+    outside = tmp_path / "escaped-lock.txt"
+    outside.write_text(f"# escaped\nescaped=={MARKER}\n", encoding="utf-8")
+    try:
+        target = os.path.relpath(outside, Path.cwd())
+    except ValueError:
+        target = str(outside)
     response = await async_client.get(
         "/admin/dependencies/lock",
-        params={"path": "../../../../etc/passwd"},
+        params={"path": target},
         cookies=_cookies(seed_accounts.admin_id),
     )
-    assert response.status_code < 500
-    assert "root:" not in response.text
+    assert MARKER not in response.text
+    assert "escaped" not in response.text
 
 
 @pytest.mark.asyncio

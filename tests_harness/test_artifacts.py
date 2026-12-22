@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import shutil
@@ -9,6 +10,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml  # type: ignore[import-untyped]
 
 from pipeline.generate import load_templates, render_prompt
@@ -158,7 +160,7 @@ def test_templates_cover_required_constraints() -> None:
         "hmac.compare_digest",
         "Path.resolve",
         "loopback",
-        "owner_id",
+        "user_id",
         "4xx/5xx",
     ):
         assert phrase in secure
@@ -309,6 +311,34 @@ def test_api_manifest_documents_only_real_modules() -> None:
             continue
         assert _manifest_module_exists(module), module
     assert "app/generated_endpoint.py" in manifest
+
+
+def test_api_manifest_documents_only_real_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every backticked symbol list in the manifest must exist on its module."""
+    monkeypatch.setenv("SECRET_KEY", "harness-manifest-secret-key-0123456789")
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    templates = load_templates(ROOT / "corpus" / "templates.yaml")
+    manifest = templates["sandbox_api_manifest"]
+    sandbox = ROOT / "sandbox_template"
+    if str(sandbox) not in sys.path:
+        sys.path.insert(0, str(sandbox))
+    section = re.compile(
+        r"^-\s+(app(?:\.[a-z_][a-z0-9_]*)*):\s+((?:`[^`\n]+`(?:,\s*)?)+)",
+        re.MULTILINE,
+    )
+    checked = 0
+    for match in section.finditer(manifest):
+        module_name, token_block = match.group(1), match.group(2)
+        module = importlib.import_module(module_name)
+        for token in re.findall(r"`([^`]+)`", token_block):
+            name = token.split("(", 1)[0].strip()
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                continue
+            assert hasattr(module, name), f"{module_name} missing documented symbol {name}"
+            checked += 1
+    assert checked >= 25
 
 
 def _sample_scenario() -> CorpusScenario:

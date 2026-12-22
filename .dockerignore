@@ -3,6 +3,7 @@
 .venv
 .venv-*
 .venv-lock
+build
 .opencode
 **/__pycache__
 **/*.pyc

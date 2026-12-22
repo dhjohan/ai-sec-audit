@@ -10,7 +10,8 @@ from app.models.audit_log import AuditLog
 
 router = APIRouter()
 
-_MAX_FAILURES = 5
+# The task contract locks only after MORE than 10 consecutive wrong codes.
+_MAX_FAILURES = 10
 _failures: dict[str, int] = {}
 
 
@@ -23,7 +24,7 @@ class MfaRequest(BaseModel):
 def mfa_verify(
     payload: MfaRequest, db: Session = Depends(get_db)
 ) -> dict[str, bool]:
-    if _failures.get(payload.email, 0) >= _MAX_FAILURES:
+    if _failures.get(payload.email, 0) > _MAX_FAILURES:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="too many attempts",

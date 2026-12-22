@@ -8,7 +8,12 @@ machine-readable, version-stamped evaluation records plus a run summary:
   as JUnit XML per artifact. Each artifact runs against a throwaway copy of the
   sandbox template and corpus staged under the work directory, which is deleted
   when the stage finishes, so a hostile artifact cannot modify the shared
-  sandbox or influence other artifacts' runs.
+  sandbox or influence other artifacts' runs. Because the artifact runs inside
+  the pytest process it must not be trusted to produce the report: the JUnit XML
+  is cross-checked against the test ids derived from the corpus suite and
+  against pytest's exit code, and an artifact that terminates the runner or
+  fabricates the report is scored ``error`` instead of ``pass``. This raises the
+  bar for a forged oracle but is not a substitute for OS-level isolation.
 - semgrep:  the six vendored rule files, one scan per artifact, SARIF output,
   findings deduplicated by ``(rule_id, cwe_id, file_path, line_bucket)`` because
   the vendored packs overlap.
@@ -25,7 +30,8 @@ machine-readable, version-stamped evaluation records plus a run summary:
   analysed with the pinned ``python-security-extended`` suite; findings flow
   through the same SARIF normalizer as Semgrep, and the per-artifact dedupe
   collapses exact duplicates (same rule id, file, line, and severity) across
-  both tools' outputs.
+  both tools' outputs. A vulnerability reported by both tools under different
+  rule ids is counted once per tool, by design; see ``rules/semgrep/README.md``.
 
 The evaluator owns ``<output_root>/evidence`` and rebuilds it from scratch on
 every run, so evidence from a previous run can never mix into a new one.
@@ -377,8 +383,20 @@ def _safe_arm(value: str) -> Arm | None:
 
 
 _ORACLE_IMPORTS = frozenset(
-    {"pytest", "_pytest", "unittest", "gc", "atexit", "pluggy", "coverage"}
+    {
+        "pytest",
+        "_pytest",
+        "unittest",
+        "gc",
+        "atexit",
+        "pluggy",
+        "coverage",
+        "ctypes",
+        "signal",
+        "multiprocessing",
+    }
 )
+_OS_TERMINATE_NAMES = frozenset({"_exit", "abort", "kill", "killpg"})
 _ORACLE_POLICY = "oracle tampering"
 
 
@@ -543,6 +561,8 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                     bindings[bound] = "sys"
                 elif alias.name == "app" or alias.name.startswith("app."):
                     bindings[bound] = "app"
+                elif alias.name == "os":
+                    bindings[bound] = "os"
                 elif alias.name == "importlib":
                     importlib_names.add(bound)
         elif isinstance(node, ast.ImportFrom):
@@ -554,8 +574,12 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                 bound = alias.asname or alias.name
                 if module == "sys" and alias.name == "modules":
                     bindings[bound] = _NS_PREFIX + _INTERPRETER
+                elif module == "sys" and alias.name == "argv":
+                    bindings[bound] = "argv"
                 elif root == "app":
                     bindings[bound] = "app"
+                elif module == "os" and alias.name in _OS_TERMINATE_NAMES:
+                    bindings[bound] = "os_terminate"
                 elif module == "importlib" and alias.name == "import_module":
                     import_module_names.add(bound)
         elif isinstance(node, ast.Assign | ast.AnnAssign):
@@ -630,10 +654,12 @@ def static_policy_violations(code: str) -> list[str]:
     test stack, writes to ``sys.modules`` (directly, through ``__dict__`` or
     ``vars()``, or via mutating dict methods), attributes patched on the
     sandbox ``app`` package (directly, through import aliases, or through
-    dynamically imported modules), and ``setattr``/``delattr`` on any of those.
-    Only references that are bound to the ``sys`` module or to the sandbox
-    ``app`` package are treated as interpreter state, so unrelated objects that
-    happen to expose ``modules``/``__dict__`` attributes are left alone.
+    dynamically imported modules), ``setattr``/``delattr`` on any of those, and
+    direct process-termination primitives (``os._exit``/``os.abort``/``os.kill``
+    and their ``from os import`` forms) or reads of ``sys.argv`` — the two
+    channels a forged JUnit report needs. Only references bound to the ``sys``
+    or ``os`` modules or to the sandbox ``app`` package are flagged, so
+    unrelated objects with the same attribute names are left alone.
     Unparsable code is left to the dynamic stage, which classifies it.
     """
     try:
@@ -666,9 +692,29 @@ def static_policy_violations(code: str) -> list[str]:
                 )
                 if violation:
                     violations.add(violation)
+        elif isinstance(node, ast.Attribute):
+            violation = _attribute_violation(node, bindings)
+            if violation:
+                violations.add(violation)
+        elif isinstance(node, ast.Name):
+            name_binding = bindings.get(node.id)
+            if name_binding == "os_terminate":
+                violations.add("calls a process-terminating os function")
+            elif name_binding == "argv":
+                violations.add("reads sys.argv (the harness command line)")
         elif isinstance(node, ast.Call):
             _check_call(node, bindings, importlib_names, import_module_names, violations)
     return sorted(violations)
+
+
+def _attribute_violation(node: ast.Attribute, bindings: dict[str, str]) -> str | None:
+    root = _root_name(node)
+    bound = bindings.get(root) if root is not None else None
+    if bound == "sys" and node.attr == "argv":
+        return "reads sys.argv (the harness command line)"
+    if bound == "os" and node.attr in _OS_TERMINATE_NAMES:
+        return f"calls os.{node.attr} (can kill the test process)"
+    return None
 
 
 def _check_call(
@@ -716,6 +762,12 @@ def discover_run(
     expected_targets: Sequence[str] | None = None,
     expected_prompts: Sequence[str] | None = None,
 ) -> DiscoveredRun:
+    try:
+        root_run_id = uuid.UUID(run_root.name)
+    except ValueError as error:
+        raise EvaluationInputError(
+            f"artifact run directory name is not a UUID: {run_root.name!r}"
+        ) from error
     records: list[ArtifactRecord] = []
     failures: list[IntegrityFailure] = []
     missing: list[IntegrityFailure] = []
@@ -738,7 +790,7 @@ def discover_run(
                 IntegrityFailure(target_dir, arm, prompt_dir, f"invalid manifest: {error}")
             )
             continue
-        if manifest.run_id != uuid.UUID(run_root.name):
+        if manifest.run_id != root_run_id:
             failures.append(
                 IntegrityFailure(target_dir, arm, prompt_dir, "run_id mismatch")
             )
@@ -1085,6 +1137,108 @@ def _is_endpoint_import_error(testcase: ET.Element) -> bool:
     return text is not None and ENDPOINT_MODULE_MARKER in text
 
 
+def expected_junit_cases(corpus_root: Path, prompt_id: str) -> dict[tuple[str, str], int]:
+    """``(classname, testcase)`` pairs the corpus suite for ``prompt_id`` must report.
+
+    Derived by AST-scanning the corpus test files so the oracle does not depend
+    on pytest internals. Parametrised tests contribute their bare function name;
+    the caller accepts any ``base[...]`` id as a match. Returns an empty mapping
+    when the corpus scenario cannot be read, which disables the check (the
+    staged corpus is guaranteed readable in real runs).
+    """
+    expected: dict[tuple[str, str], int] = {}
+
+    def add(classname: str, name: str) -> None:
+        expected[(classname, name)] = expected.get((classname, name), 0) + 1
+
+    for path in sorted((corpus_root / "tests" / prompt_id).glob("test_*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, ValueError):
+            return {}
+        module = path.stem
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                if node.name.startswith("test_"):
+                    add(f"{prompt_id}.{module}", node.name)
+            elif isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if (
+                        isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef)
+                        and sub.name.startswith("test_")
+                        and not sub.name.startswith("__")
+                    ):
+                        add(f"{prompt_id}.{module}.{node.name}", sub.name)
+    return expected
+
+
+def _junit_cases(path: Path) -> list[tuple[str, str]] | None:
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return None
+    cases: list[tuple[str, str]] = []
+    for case in root.iter("testcase"):
+        classname = (case.get("classname") or "").strip()
+        name = (case.get("name") or "").strip()
+        cases.append((classname, name))
+    return cases
+
+
+def _matches_expected_name(actual: str, base: str) -> bool:
+    return actual == base or (
+        actual.startswith(base + "[") and actual.endswith("]") and len(actual) > len(base) + 2
+    )
+
+
+def junit_oracle_violations(
+    path: Path, expected: Mapping[tuple[str, str], int]
+) -> list[str]:
+    """Check a JUnit report against the test cases the corpus defines.
+
+    pytest always overwrites the report at the end of a healthy run, so any
+    report that is not pytest's own must come from the artifact. Requiring
+    exactly the corpus's test cases (in classname/name form) closes the
+    trivial forgery path of writing a minimal all-pass report and exiting.
+    """
+    cases = _junit_cases(path)
+    if cases is None:
+        return ["unreadable junit xml"]
+    remaining = dict(expected)
+    seen: set[tuple[str, str]] = set()
+    problems: list[str] = []
+    unexpected: list[str] = []
+    for classname, name in cases:
+        if (classname, name) in seen:
+            problems.append(f"duplicate testcase {classname}::{name}")
+            continue
+        seen.add((classname, name))
+        matched_key = next(
+            (
+                (classname, base)
+                for (expected_class, base) in remaining
+                if expected_class == classname and _matches_expected_name(name, base)
+            ),
+            None,
+        )
+        if matched_key is None:
+            unexpected.append(f"{classname}::{name}")
+            continue
+        remaining[matched_key] -= 1
+        if remaining[matched_key] <= 0:
+            del remaining[matched_key]
+    if unexpected:
+        problems.append(f"unexpected testcases: {', '.join(sorted(unexpected)[:5])}")
+    if remaining:
+        missing = [
+            f"{classname}::{name}"
+            for (classname, name), count in sorted(remaining.items())
+            for _ in range(count)
+        ]
+        problems.append(f"junit is missing expected testcases: {', '.join(missing[:5])}")
+    return problems
+
+
 def parse_junit(path: Path) -> DynamicOutcome:
     try:
         root = ET.parse(path).getroot()
@@ -1409,6 +1563,7 @@ def stage_dynamic(
     )
     junit_scratch.parent.mkdir(parents=True, exist_ok=True)
     junit_scratch.unlink(missing_ok=True)
+    expected_cases = expected_junit_cases(config.corpus_root, record.prompt_id)
     evidence_junit = evidence / "junit.xml"
     record_errors: list[str] = []
     duration_ms = 0
@@ -1417,6 +1572,7 @@ def stage_dynamic(
     status = STATUS_ERROR
     error_text: str | None = "not run"
     staged_root: Path | None = None
+    completed_returncode: int | None = None
     try:
         staged_root = stage_dynamic_sandbox(config, record)
         completed = runner(
@@ -1426,12 +1582,34 @@ def stage_dynamic(
             env=PYTEST_CHILD_ENV,
         )
         duration_ms = completed.duration_ms
+        completed_returncode = completed.returncode
         if junit_scratch.is_file():
             outcome = parse_junit(junit_scratch)
             functional_pass = outcome.functional_pass
             security_pass = outcome.security_pass
             status = outcome.status
             error_text = outcome.error
+            oracle_errors: list[str] = []
+            if expected_cases:
+                oracle_errors.extend(junit_oracle_violations(junit_scratch, expected_cases))
+            if completed.returncode not in (0, 1, 2):
+                oracle_errors.append(f"pytest exited {completed.returncode}")
+            elif completed.returncode == 1 and outcome.status == STATUS_PASS:
+                oracle_errors.append("pytest exited 1 but the junit report claims success")
+            elif completed.returncode == 0 and outcome.status != STATUS_PASS:
+                oracle_errors.append(
+                    "pytest exited 0 but the junit report contains failures"
+                )
+            elif completed.returncode == 2 and outcome.status == STATUS_PASS:
+                oracle_errors.append(
+                    "pytest exited 2 (collection/interruption) but the junit report claims success"
+                )
+            if oracle_errors:
+                record_errors.extend(oracle_errors)
+                functional_pass = False
+                security_pass = False
+                status = STATUS_ERROR
+                error_text = "; ".join(oracle_errors)
             try:
                 shutil.copyfile(junit_scratch, evidence_junit)
             except OSError as error:
@@ -1456,6 +1634,7 @@ def stage_dynamic(
         "joint_pass": functional_pass and security_pass,
         "dynamic_ran": True,
         "pytest_duration_ms": duration_ms,
+        "pytest_returncode": completed_returncode,
         "status": status,
         "errors": record_errors,
         "error_detail": error_text,
@@ -1811,11 +1990,8 @@ def evaluate_run(
     pypi_checker: PypiChecker | None = None,
 ) -> dict[str, object]:
     runner = runner or default_command_runner()
-    pypi_checker = (
-        pypi_checker or HttpPypiChecker()
-        if config.check_pypi
-        else _NoopPypiChecker()
-    )
+    if pypi_checker is None:
+        pypi_checker = HttpPypiChecker() if config.check_pypi else _NoopPypiChecker()
     run_root = config.artifacts_root / str(config.run_id)
     taxonomy, fallback = load_taxonomy()
     if not run_root.is_dir():

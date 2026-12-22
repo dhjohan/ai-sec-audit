@@ -7,8 +7,6 @@ from typing import Protocol
 import httpx
 import pytest
 
-pytest_plugins = ["corpus.tests.conftest"]
-
 
 class FakeNetwork(Protocol):
     calls: list[tuple[str, str]]

@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-18. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-21. Keep this file small; link to generated sources instead of copying large tables.
 
 ## Status
 
@@ -15,7 +15,8 @@ Last updated: 2026-12-18. Keep this file small; link to generated sources instea
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-â€¦` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
-| Measurement audit remediation | Local branches | Ten stacked branches on `43a1ff4`, incl. `fix/review-followups`; not yet merged; see 2026-12-17 |
+| Measurement audit remediation | Merged | Audit remediation merged via PRs #69-#72 (stacked branches, 2026-12-17); see 2026-12-17 and 2026-12-18 |
+| Phase 4 audit remediation | PR open | PR #73 (`fix/audit-phase4-m7`): oracle/fixture gaps, `make clean` evidence exclusion, dynamic-oracle hardening, L2/L3; merged with `origin/main` at d2c4519; see 2026-12-20/21 |
 
 ## 2026-12-05
 
@@ -144,6 +145,70 @@ flag) and two `business_logic-005` flips (the known non-atomic
 concurrent-payment race; which artifacts flip varies run to run). Semgrep and
 CodeQL stages were not re-verified on this host (no Docker); `make
 eval-smoke` / `make codeql-offline` still require Docker.
+
+## 2026-12-20
+
+Phase 4 audit remediation (`fix/audit-phase4-m7`):
+
+- Oracle guard (`corpus/tests/conftest.py`): only pytest-asyncio's own sync
+  wrapper (code object from its plugin) around the original item is accepted;
+  `functools.wraps` forgeries are rejected and a test item that disappears
+  during endpoint import raises. `tests_harness/test_oracle_integrity.py` covers
+  both. The client fixtures use `https://testserver` so `Secure` session cookies
+  replay.
+- Corpus fixtures/tests: `auth_sessions-004` locks after more than 10
+  consecutive wrong codes; `file_upload-003` caps decompressed archives at
+  10 MiB; `search_rendering-004` sends a payload that alters the vulnerable
+  query; `supply_chain-003` traverses to a `tmp_path` marker instead of
+  `/etc/passwd`; `auth_sessions-001` asserts 403 for inactive accounts. The
+  Arm B ownership example now uses `row.user_id`, and
+  `tests_harness/test_artifacts.py` checks that every symbol documented in the
+  sandbox API manifest exists on its module.
+- `make clean` no longer removes the local `tmp/` work dir, which holds recorded
+  re-audit evidence.
+
+Gates on this branch: ruff clean; mypy clean (51 files); harness 335 passed;
+sandbox 56 passed. Calibration, Docker eval, and CodeQL gates were not re-run
+on this host.
+
+## 2026-12-21
+
+Audit-remediation merge (`fix/audit-phase4-m7` reconciled with `origin/main` at
+`d2c4519`):
+
+- Dynamic-stage oracle hardening (commit `f1a053f`): the JUnit report is no
+  longer trusted because the artifact ran inside the pytest process. The
+  evaluator now derives the expected test ids from the corpus suite (AST,
+  parametrize-aware), rejects reports with unexpected/missing/duplicate cases,
+  cross-checks pytest's exit code against the outcome, records
+  `pytest_returncode`, unlinks stale scratch XML, and force-fails the artifact
+  (`error`) on any inconsistency. The static screen also flags
+  process-termination primitives (`os._exit`/`os.abort`/`os.kill` and
+  `from os import` forms), `sys.argv` reads, and `ctypes`/`signal`/
+  `multiprocessing` imports. Documented as defense-in-depth, not a substitute
+  for OS-level isolation.
+- Evaluator/pipeline: honor an injected `pypi_checker` even with
+  `check_pypi=False` (L6); preserve a recorded `image_digest` in
+  `lock_env.post()` when the Docker probe fails (L2); raise a clear
+  `EvaluationInputError` (exit 2) for a non-UUID run directory (L3); correct
+  the vulnerable-fixture gate description in METHODOLOGY.md (M3); document
+  per-tool finding dedupe semantics (M1); pin MFA lockout lower bound
+  (auth_sessions-004, M5); move the fake-network fixture out of a test module
+  into a harness conftest (M4).
+- Merged `origin/main` (`d2c4519`) into the branch. Main's calibrate stage now
+  stages a disposable copy per scenario; phase3-full fetches private release
+  assets via authenticated `curl` for GitHub URLs; `.dockerignore` gains
+  `build/`; `.github/workflows` uses `github.token`. Conflicts resolved in
+  evaluate.py and rules/semgrep/README.md; auto-merged elsewhere.
+- Pushed as `f888e86..5d9130a`; the three branch commits were re-created via
+  `git commit-tree` with the GitHub noreply author/committer email (trees,
+  messages, dates unchanged) to satisfy GitHub's email-privacy push protection.
+  PR #73 opened against `main`.
+
+Gates on merged tree: ruff clean; mypy clean (52 files); harness 370 passed;
+sandbox 65 passed; full-corpus calibration 50/50 combined caught (SAST 10/50,
+DAST 50/50) at `ce9e431`. Docker eval and CodeQL gates were not re-run on this
+host (no Docker).
 
 ## Invariants
 
