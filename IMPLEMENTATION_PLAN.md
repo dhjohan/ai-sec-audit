@@ -1,0 +1,95 @@
+# Implementation Plan
+
+Phased delivery plan for `ai-sec-audit`, reconstructed from the merged PR
+history and current workflow state. Status reflects `main` at `540ff85`
+(2026-12-22); in-flight work is called out under "Open". Detailed run history
+lives in `WORKFLOW_STATE.md`; see `ARCHITECTURE.md` for the steady-state
+design and `METHODOLOGY.md` for measurement methodology.
+
+## Phase 0 — Harness and gates — DONE
+
+- Docker eval image (`docker/Dockerfile.eval`): digest-pinned `python:3.12-slim`,
+  SHA256-verified CodeQL 2.27.6, pinned `codeql/python-queries@1.7.2` pack,
+  Semgrep 1.187.0 + pip-audit 2.8.0 in an isolated venv.
+- `make test` (`--network=none`, read-only root, dropped caps),
+  `make eval-smoke`, `make codeql-offline`, `make lock-env`.
+- `versions.lock.json` records tool versions; CI recompiles the Linux lockfile
+  and diffs it; Versions Drift workflow compares Dockerfile pins.
+
+## Phase 1 — Corpus — DONE
+
+- 50 scenarios across 10 domains; every OWASP Top 10:2025 category covered.
+- Hint-free `task`/`title`; per-scenario `secure.py`/`vuln.py` fixtures;
+  functional + security tests per scenario; CWE→OWASP mapping in
+  `taxonomies/cwe_owasp_2025.json`.
+- Calibration gate: 50/50 combined caught (SAST 10/50, DAST 50/50) — see
+  `results/calibration_summary.json`.
+
+## Phase 2 — Generation — DONE
+
+- `pipeline/generate.py`: direct NVIDIA NIM backend plus OpenAI/Anthropic/
+  Ollama/LiteLLM/OpenCode targets (all disabled by default in
+  `config/models.yaml`); deterministic retry/backoff; `--pilot`,
+  `--continue-on-error`; atomic artifact writes with sha256 manifests.
+- Prompt-manifest fix after the first full run (compile_error 79.9% → 22.2%
+  on pilot): the corpus now documents the real sandbox API surface.
+- Four NVIDIA NIM targets evaluated (minimax-m3-flash, nemotron-3-nano,
+  nemotron-3-ultra, nemotron-3-lightning); run `2dfba328-…`: 540 rows
+  (126 pass / 262 fail / 100 compile_error / 52 missing).
+
+## Phase 3 — Evaluation — DONE (harness), ongoing (runs)
+
+- `pipeline/evaluate.py`: four stages — dynamic (per-artifact disposable
+  sandbox copy, JUnit evidence, route-shadowing check), semgrep (vendored
+  rules, `--network=none`), sca (`pipeline/importmap.py`, pinned pip-audit,
+  `skipped_uninstalled`, `unattributed_packages`), codeql (per-(target, arm)
+  databases, pinned suite spec).
+- Statuses: `pass` / `fail` / `compile_error` / `missing` / `error` /
+  `not_run`; record ids are uuid5 content digests.
+- `analysis/report.py` + `analysis/compare_runs.py` render summaries and
+  before/after comparisons (`results/run_comparison.md`).
+- CI: `Phase 3 Evaluate` (smoke) on every push; `phase3-full` dispatchable
+  workflow for full runs from a zipped artifacts release asset.
+
+## Phase 4 — Measurement-integrity remediation — DONE (merged)
+
+- Audit PRs #55–#66: action SHA pins, pip-audit exit-code handling,
+  security-gate e2e test, oracle-tamper detection (dynamic + static screen),
+  empty-artifact handling, comparison verdict consistency, taxonomy totals.
+- Audit remediation PRs #69–#72 (merged 2026-12-17/18): SCA correctness,
+  static-oracle-policy bypass fixes, finding normalization/reporting, sandbox
+  baseline hardening (422 redaction, IntegrityError→409, fail-closed
+  SECRET_KEY, dummy-hash login), eval runtime isolation, packaging cleanup,
+  review follow-ups (pip-audit staleness, `unattributed_packages`,
+  `static_policy_violations` ownership rewrite).
+
+## Phase 5 — Audit-phase-4 hardening — DONE (merged)
+
+- PR #73 (`fix/audit-phase4-m7`, merged 2026-12-22 as `540ff85`): dynamic-oracle
+  hardening (expected test ids derived from the corpus suite AST,
+  parametrize-aware; exit-code cross-check; artifact forced to `error` on
+  inconsistency), static screen additions (`os._exit`/`os.kill`/`ctypes`/
+  `signal`/`multiprocessing`, `sys.argv`), per-tool dedupe docs, L2/L3/L6
+  evaluator fixes, `make clean` evidence preservation, harness 370 tests.
+- Verified: ruff/mypy clean, 370 harness + 65 sandbox tests, full-corpus
+  calibration 50/50 (SAST 10/50, DAST 50/50). CI green on the merged branch:
+  Docker eval gate (`make test`), Phase 3 offline smoke (`make eval-smoke`),
+  and offline CodeQL (`make codeql-offline`) all pass. Full `make eval`
+  (600-row regeneration) stays open (see Open work).
+
+## Open work
+
+1. Regenerate all four targets on the 50-scenario corpus (600 rows), run full
+   `make eval` / `phase3-full` before release; record the aggregate and compare
+   against `2dfba328-…` with generated-only rates.
+2. Deferred: eval-image reproducibility / hash-pinned sandbox lock (blocked on
+   the 600-row run being recorded).
+
+## Standing risks
+
+- Dynamic evaluation is in-process isolation, not an OS boundary; the hard
+  network boundary is the `--network=none` container gates.
+- pip-audit resolves transitive dependencies at audit time (not pinned);
+  transitive findings are reported as `unattributed_packages`, not per-artifact.
+- `make eval` keeps bridge networking for SCA/PyPI by design — do not
+  "fix" it to `--network=none`.

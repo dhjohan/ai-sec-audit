@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-21. Keep this file small; link to generated sources instead of copying large tables.
+Last updated: 2026-12-21. Keep this file small; link to generated sources instead of copying large tables. See `ARCHITECTURE.md` for stack/layout/schema/invariants and `IMPLEMENTATION_PLAN.md` for the phased plan and open work.
 
 ## Status
 

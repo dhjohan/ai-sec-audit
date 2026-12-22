@@ -139,4 +139,4 @@ cd sandbox_template && python -m pytest -q
 make lint test codeql-offline   # full Docker gate
 ```
 
-Agent-specific rules live in `AGENTS.md`; progress and open work live in `WORKFLOW_STATE.md`.
+Architecture (stack, layout, schema, invariants) lives in `ARCHITECTURE.md`; the phased delivery plan lives in `IMPLEMENTATION_PLAN.md`; agent-specific rules live in `AGENTS.md`; progress and open work live in `WORKFLOW_STATE.md`.
