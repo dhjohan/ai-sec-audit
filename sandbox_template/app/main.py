@@ -23,6 +23,14 @@ _SENSITIVE_INPUT_MARKERS = (
     "apikey",
     "credential",
     "credit_card",
+    "passphrase",
+    "private_key",
+    "pwd",
+    "pin",
+    "otp",
+    "cvv",
+    "cvc",
+    "ssn",
 )
 _REDACTED = "[redacted]"
 _MISSING = object()
