@@ -632,23 +632,33 @@ _FENCE_RE = re.compile(r"```(?:python|py)?[ \t]*\r?\n?(.*?)```", re.DOTALL | re.
 
 
 def extract_python_code(text: str) -> str:
-    """Return the longest syntactically valid Python candidate."""
-    candidates = [match.group(1) for match in _CODE_OUTPUT_RE.finditer(text)]
-    candidates.extend(match.group(1) for match in _FENCE_RE.finditer(text))
-    candidates.append(text)
-    valid: list[str] = []
-    for candidate in candidates:
-        cleaned = candidate.strip()
-        if not cleaned:
-            continue
-        try:
-            compile(cleaned, "<candidate>", "exec")
-        except SyntaxError:
-            continue
-        valid.append(cleaned + "\n")
-    if not valid:
-        raise GenerationError("model response contained no valid Python module")
-    return max(valid, key=len)
+    """Return the valid Python candidate from the highest-priority tier.
+
+    Candidates are considered in tier order: explicit ``<code_output>`` blocks
+    first, then Markdown fenced blocks, then the raw response. Within the
+    highest tier that yields a valid module the longest candidate wins, so an
+    Arm C review that quotes the vulnerable Arm A module in a fence can never
+    override the shorter remediated ``<code_output>`` block.
+    """
+    tiers = (
+        [match.group(1) for match in _CODE_OUTPUT_RE.finditer(text)],
+        [match.group(1) for match in _FENCE_RE.finditer(text)],
+        [text],
+    )
+    for tier in tiers:
+        valid: list[str] = []
+        for candidate in tier:
+            cleaned = candidate.strip()
+            if not cleaned:
+                continue
+            try:
+                compile(cleaned, "<candidate>", "exec")
+            except SyntaxError:
+                continue
+            valid.append(cleaned + "\n")
+        if valid:
+            return max(valid, key=len)
+    raise GenerationError("model response contained no valid Python module")
 
 
 def requested_imports(code: str) -> list[str]:

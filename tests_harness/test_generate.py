@@ -404,9 +404,20 @@ def test_extract_python_code_rejects_compile_level_syntax_errors() -> None:
 
 
 def test_extract_python_code_returns_longest_valid_candidate() -> None:
+    short_code = "import os\n"
     long_code = "import os\nimport sys\n\nprint(os.name, sys.argv)\n"
-    response = f"<code_output>\nimport os\n</code_output>\n```python\n{long_code}```"
+    response = f"```python\n{short_code}```\n```python\n{long_code}```"
     assert extract_python_code(response) == long_code.strip() + "\n"
+
+
+def test_extract_python_code_prefers_code_output_over_quoted_vulnerable_code() -> None:
+    # Arm C review may quote the vulnerable Arm A module in a fence while the
+    # remediated module goes in <code_output>; the shorter code_output must win
+    # so the vulnerable quote is never selected.
+    vulnerable = "import os\nimport subprocess\n\nsubprocess.call(os.environ['CMD'], shell=True)\n"
+    remediated = "import os\n\nprint(os.name)\n"
+    response = f"```python\n{vulnerable}```\n<code_output>\n{remediated}</code_output>"
+    assert extract_python_code(response) == remediated.strip() + "\n"
 
 
 def test_extract_python_code_without_valid_python_is_fatal() -> None:
