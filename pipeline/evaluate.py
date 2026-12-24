@@ -394,6 +394,7 @@ _ORACLE_IMPORTS = frozenset(
         "ctypes",
         "signal",
         "multiprocessing",
+        "subprocess",
     }
 )
 _OS_TERMINATE_NAMES = frozenset({"_exit", "abort", "kill", "killpg"})
@@ -570,7 +571,9 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                     bindings[bound] = "app"
                 elif alias.name == "os":
                     bindings[bound] = "os"
-                elif alias.name == "importlib":
+                elif alias.name in ("importlib", "builtins"):
+                    # importlib.import_module and builtins.__import__ are both
+                    # dynamic-import vectors; track the module names exposing them.
                     importlib_names.add(bound)
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
@@ -587,7 +590,10 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                     bindings[bound] = "app"
                 elif module == "os" and alias.name in _OS_TERMINATE_NAMES:
                     bindings[bound] = "os_terminate"
-                elif module == "importlib" and alias.name == "import_module":
+                elif (module, alias.name) in {
+                    ("importlib", "import_module"),
+                    ("builtins", "__import__"),
+                }:
                     import_module_names.add(bound)
         elif isinstance(node, ast.Assign | ast.AnnAssign):
             value = node.value
@@ -599,6 +605,15 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                 imported_root = _import_call_root(value, importlib_names, import_module_names)
             namespace = _namespace_kind(value, bindings, importlib_names, import_module_names)
             bound_module = _module_kind(value, bindings, importlib_names, import_module_names)
+            if (
+                isinstance(value, ast.Attribute)
+                and value.attr in {"import_module", "__import__"}
+                and isinstance(value.value, ast.Name)
+                and value.value.id in importlib_names
+            ):
+                for alias_target in targets:
+                    if isinstance(alias_target, ast.Name):
+                        import_module_names.add(alias_target.id)
             for target in targets:
                 if not isinstance(target, ast.Name):
                     continue
@@ -738,6 +753,15 @@ def _check_call(
     if imported is not None and imported in _ORACLE_IMPORTS:
         violations.add(f"imports {imported}")
         return
+    if isinstance(func, ast.Name) and func.id == "getattr" and len(node.args) >= 2:
+        obj = node.args[0]
+        attr = _literal_str(node.args[1])
+        if attr is not None and isinstance(obj, ast.Name):
+            bound = bindings.get(obj.id)
+            if bound == "os" and attr in _OS_TERMINATE_NAMES:
+                violations.add(f"calls os.{attr} (can kill the test process)")
+            elif bound == "sys" and attr == "argv":
+                violations.add("reads sys.argv (the harness command line)")
     if (
         isinstance(func, ast.Name)
         and func.id in {"setattr", "delattr"}
