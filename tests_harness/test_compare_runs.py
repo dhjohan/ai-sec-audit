@@ -50,6 +50,7 @@ def _baseline() -> dict[str, Any]:
         },
         "semgrep_findings_total": 4,
         "semgrep_raw_findings_total": 6,
+        "codeql_findings_total": 2,
         "pypi_missing_packages_total": 1,
         "manual_triage": ["CWE-276", "CWE-116"],
     }
@@ -89,6 +90,7 @@ def _candidate() -> dict[str, Any]:
         },
         "semgrep_findings_total": 7,
         "semgrep_raw_findings_total": 9,
+        "codeql_findings_total": 5,
         "pypi_missing_packages_total": 0,
         "manual_triage": ["CWE-116", "CWE-79"],
     }
@@ -137,6 +139,7 @@ def test_summarize_summary_normalizes_defaults() -> None:
     assert summary["supply_chain"] == {
         "semgrep_findings_total": 0,
         "semgrep_raw_findings_total": 0,
+        "codeql_findings_total": 0,
         "pypi_missing_packages_total": 0,
         "manual_triage": [],
     }
@@ -313,12 +316,19 @@ def test_supply_chain_counts_and_triage() -> None:
     assert list(counts) == [
         "semgrep_findings_total",
         "semgrep_raw_findings_total",
+        "codeql_findings_total",
         "pypi_missing_packages_total",
     ]
     assert counts["semgrep_findings_total"] == {
         "key": "semgrep_findings_total",
         "baseline": 4,
         "candidate": 7,
+        "delta": 3,
+    }
+    assert counts["codeql_findings_total"] == {
+        "key": "codeql_findings_total",
+        "baseline": 2,
+        "candidate": 5,
         "delta": 3,
     }
     assert counts["pypi_missing_packages_total"] == {
@@ -413,6 +423,7 @@ def test_render_comparison_sections_and_rows() -> None:
     assert "| beta-target | joint_pass_rate | 0.5000 | n/a | n/a |" in text
     assert "| gamma-target | artifacts | n/a | 4 | n/a |" in text
     assert "| semgrep_findings_total | 4 | 7 | 3 |" in text
+    assert "| codeql_findings_total | 2 | 5 | 3 |" in text
     assert "| pypi_missing_packages_total | 1 | 0 | -1 |" in text
     assert (
         "| entries | CWE-116, CWE-276 | CWE-116, CWE-79 | CWE-79 | CWE-276 |" in text

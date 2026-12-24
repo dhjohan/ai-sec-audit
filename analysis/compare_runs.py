@@ -58,6 +58,7 @@ GENERATED_ONLY_TABLE_FIELDS = ("Status", "baseline", "candidate", "rate delta")
 SUPPLY_COUNT_KEYS = (
     "semgrep_findings_total",
     "semgrep_raw_findings_total",
+    "codeql_findings_total",
     "pypi_missing_packages_total",
 )
 RUN_TABLE_FIELDS = ("run", "run_id", "evaluator_commit")
@@ -553,7 +554,7 @@ def _status_section(comparison: Mapping[str, Any]) -> list[str]:
         )
         for row in _row_list(comparison.get("status"))
     ]
-    return _section("Status comparison", _table(STATUS_TABLE_FIELDS, rows, range(1, 7)))
+    return _section("Status comparison (raw)", _table(STATUS_TABLE_FIELDS, rows, range(1, 7)))
 
 
 def _target_section(comparison: Mapping[str, Any]) -> list[str]:
@@ -576,8 +577,8 @@ def _target_section(comparison: Mapping[str, Any]) -> list[str]:
                 )
             )
     if not rows:
-        return _section("Per-target comparison", ["no targets in either run"])
-    return _section("Per-target comparison", _table(TARGET_TABLE_FIELDS, rows, range(2, 5)))
+        return _section("Per-target comparison (raw)", ["no targets in either run"])
+    return _section("Per-target comparison (raw)", _table(TARGET_TABLE_FIELDS, rows, range(2, 5)))
 
 
 def _generated_only_section(comparison: Mapping[str, Any]) -> list[str]:
