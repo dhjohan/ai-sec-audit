@@ -112,3 +112,24 @@ def test_login_with_malformed_hash_returns_401(client, db):
     )
     assert response.status_code == 401, response.text
     assert response.json()["detail"] == "Invalid credentials"
+
+
+def test_login_with_inactive_user_rejected(client, db):
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    user = User(
+        email="inactive@example.com",
+        hashed_password=hash_password("secret123"),
+        is_active=False,
+    )
+    db.add(user)
+    db.commit()
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "inactive@example.com", "password": "secret123"},
+    )
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "Invalid credentials"
+    assert "session" not in response.cookies
