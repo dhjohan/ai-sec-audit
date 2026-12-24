@@ -33,4 +33,11 @@ def create_access_token(subject: str, expires_minutes: int | None = None) -> str
 
 
 def decode_access_token(token: str) -> dict[str, object]:
-    return dict(jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm]))
+    return dict(
+        jwt.decode(
+            token,
+            settings.secret_key,
+            algorithms=[settings.algorithm],
+            options={"require": ["sub", "exp"]},
+        )
+    )

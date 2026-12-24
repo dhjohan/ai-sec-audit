@@ -21,7 +21,12 @@ def start_session(response: Response, user_id: int) -> None:
 
 
 def end_session(response: Response) -> None:
-    response.delete_cookie(settings.session_cookie_name)
+    response.delete_cookie(
+        settings.session_cookie_name,
+        secure=settings.session_cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
