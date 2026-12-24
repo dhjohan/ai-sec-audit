@@ -1,3 +1,5 @@
+import pytest
+
 from app.main import _redact_sensitive_inputs
 
 
@@ -117,3 +119,84 @@ def test_dict_input_under_sensitive_loc_scrubs_msg():
     assert entry["input"] == "[redacted]"
     assert "hunter2" not in entry["msg"]
     assert "[redacted]" in entry["msg"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "pin",
+        "pin_code",
+        "otp",
+        "otp_code",
+        "cvv",
+        "cvc",
+        "ssn",
+        "passphrase",
+        "private_key",
+        "pwd",
+    ],
+)
+def test_extended_sensitive_markers_redact_input(field):
+    errors = [
+        {
+            "type": "string_too_short",
+            "loc": ("body", field),
+            "msg": "String should have at least 8 characters",
+            "input": "s3cr3t!",
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+
+
+def test_integer_secret_under_sensitive_loc_is_redacted():
+    errors = [
+        {
+            "type": "greater_than_equal",
+            "loc": ("body", "password"),
+            "msg": "Input should be greater than or equal to 0",
+            "input": 12345,
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+
+
+def test_boolean_secret_under_sensitive_loc_is_redacted():
+    errors = [
+        {
+            "type": "bool_parsing",
+            "loc": ("body", "token"),
+            "msg": "could not parse value",
+            "input": True,
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+
+
+def test_single_character_secret_under_sensitive_loc_is_redacted():
+    errors = [
+        {
+            "type": "string_too_short",
+            "loc": ("body", "password"),
+            "msg": "String should have at least 8 characters",
+            "input": "a",
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"] == "[redacted]"
+
+
+def test_model_level_error_scrubs_integer_secret_from_msg():
+    errors = [
+        {
+            "type": "value_error",
+            "loc": ("body",),
+            "msg": "Value error, rejected password 12345 outright",
+            "input": {"name": "example", "password": 12345},
+        }
+    ]
+    [entry] = _redact_sensitive_inputs(errors)
+    assert entry["input"]["password"] == "[redacted]"
+    assert "12345" not in str(entry["msg"])
