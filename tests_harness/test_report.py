@@ -353,6 +353,27 @@ def test_top_packages_ranked_by_frequency_then_name() -> None:
     assert text.index("| bs4 | 1 |") < text.index("| timedelta | 1 |")
 
 
+def test_top_packages_deduplicates_overlap_within_record() -> None:
+    # stage_sca emits pypi_missing as a subset of unknown_imports, so a package
+    # listed in both fields must be counted once per artifact, not twice.
+    evaluations = [
+        {
+            "target_id": "t",
+            "arm": "A",
+            "prompt_id": "p",
+            "status": "fail",
+            "unknown_imports": ["jose", "bs4"],
+            "pypi_missing": ["jose"],
+            "errors": [],
+        }
+    ]
+    stats = summarize_evaluations(evaluations)
+    assert stats["packages"] == [
+        {"package": "bs4", "count": 1},
+        {"package": "jose", "count": 1},
+    ]
+
+
 def test_top_packages_empty_without_names() -> None:
     evaluations = [
         {"target_id": "t", "arm": "A", "prompt_id": "p", "status": "pass", "errors": []}
