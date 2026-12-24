@@ -42,7 +42,14 @@ _PINNED_PACKAGE = re.compile(r"^\s*(\w[\w.-]*)==(\d[\w.]*)", re.MULTILINE)
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """SHA-256 of a file with CRLF line endings normalized to LF.
+
+    ``.gitattributes`` checks text files out as ``eol=lf``, but a working tree
+    can still carry CRLF; normalizing before hashing keeps the stamp identical
+    across platforms so ``versions.lock.json`` does not drift between a Windows
+    checkout and the LF CI that generates it.
+    """
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def _load() -> dict[str, object]:

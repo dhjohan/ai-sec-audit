@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -240,3 +241,15 @@ def test_missing_dockerfile_degrades_to_unknown_with_warning(
     assert lock_env._dockerfile_tool_versions(absent) == {}
     captured = capsys.readouterr()
     assert "WARNING" in captured.err
+
+
+def test_sha256_normalizes_crlf_to_lf(tmp_path: Path) -> None:
+    # M5: .gitattributes checks text out as eol=lf, but a working tree can
+    # still carry CRLF; the stamp must be identical so versions.lock.json does
+    # not drift between a Windows checkout and the LF CI that generates it.
+    lf = tmp_path / "lf.yaml"
+    crlf = tmp_path / "crlf.yaml"
+    lf.write_bytes(b"a: 1\nb: 2\n")
+    crlf.write_bytes(b"a: 1\r\nb: 2\r\n")
+    assert lock_env._sha256(crlf) == lock_env._sha256(lf)
+    assert lock_env._sha256(lf) == hashlib.sha256(b"a: 1\nb: 2\n").hexdigest()
