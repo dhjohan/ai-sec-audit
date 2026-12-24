@@ -3404,6 +3404,52 @@ def test_static_policy_flags_process_libraries() -> None:
     assert static_policy_violations("import ctypes\n") == ["imports ctypes"]
     assert static_policy_violations("import signal\n") == ["imports signal"]
     assert static_policy_violations("import multiprocessing\n") == ["imports multiprocessing"]
+    assert static_policy_violations("import subprocess\n") == ["imports subprocess"]
+    assert static_policy_violations("from subprocess import run\n") == ["imports subprocess"]
+
+
+def test_static_policy_flags_dynamic_import_bypasses() -> None:
+    # M3: builtins.__import__ and importlib.import_module reached through an
+    # alias are the same oracle-import vector as a bare __import__ call.
+    assert "imports pytest" in static_policy_violations(
+        "import builtins\nbuiltins.__import__('pytest')\n"
+    )
+    assert "imports gc" in static_policy_violations(
+        "import builtins as b\nb.__import__('gc')\n"
+    )
+    assert "imports unittest" in static_policy_violations(
+        "from builtins import __import__ as bi\nbi('unittest')\n"
+    )
+    assert "imports pytest" in static_policy_violations(
+        "import importlib\nim = importlib.import_module\nim('pytest')\n"
+    )
+    assert "imports coverage" in static_policy_violations(
+        "import builtins\nimp = builtins.__import__\nimp('coverage')\n"
+    )
+
+
+def test_static_policy_flags_getattr_indirection() -> None:
+    # M3: getattr(module, "<literal>") hides os._exit / sys.argv from the
+    # direct attribute checks.
+    assert "calls os._exit (can kill the test process)" in static_policy_violations(
+        "import os\ngetattr(os, '_exit')(0)\n"
+    )
+    assert "reads sys.argv (the harness command line)" in static_policy_violations(
+        "import sys\ngetattr(sys, 'argv')\n"
+    )
+    assert "calls os.kill (can kill the test process)" in static_policy_violations(
+        "import os as o\ngetattr(o, 'kill')(1, 9)\n"
+    )
+
+
+def test_static_policy_allows_benign_getattr_and_dynamic_imports() -> None:
+    # Non-dangerous getattr targets and non-oracle dynamic imports stay clean.
+    assert static_policy_violations("import os\ngetattr(os, 'sep')\n") == []
+    assert static_policy_violations("import sys\ngetattr(sys, 'platform')\n") == []
+    assert (
+        static_policy_violations("import importlib\nimportlib.import_module('json')\n") == []
+    )
+    assert static_policy_violations("import builtins\nbuiltins.__import__('os')\n") == []
 
 
 def test_expected_junit_cases_from_corpus() -> None:
