@@ -20,6 +20,7 @@ from pipeline.evaluate import (
     STATUS_FAIL,
     STATUS_MISSING,
     STATUS_NOT_RUN,
+    STATUS_OK,
     STATUS_PASS,
     ArtifactRecord,
     CommandResult,
@@ -34,6 +35,7 @@ from pipeline.evaluate import (
     artifact_evidence_dir,
     codeql_batch_commands,
     codeql_batches,
+    codeql_compilation_cache,
     codeql_db_dir,
     codeql_source_dir,
     dedupe_findings,
@@ -1730,7 +1732,40 @@ def test_codeql_stage_attributes_findings_to_artifacts(tmp_path: Path) -> None:
     assert outcome.findings[0].rule_id == "py/sql-injection"
     assert outcome.record["codeql_findings"] == 1
     assert outcome.record["codeql_duration_ms"] == 40
-    assert codeql_source_dir(config, ("nvidia-nemotron-lightning", "A")).is_dir()
+    # stage_codeql removes its per-batch source/db scratch tree once the SARIF is parsed.
+    assert not codeql_source_dir(config, ("nvidia-nemotron-lightning", "A")).exists()
+
+
+def test_stage_codeql_removes_scratch_dirs_but_keeps_cache(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = _config(tmp_path)
+    batch_key = ("nvidia-nemotron-lightning", "A")
+    evidence = config.output_root / "evidence" / "nvidia-nemotron-lightning" / "A" / "codeql"
+    evidence.mkdir(parents=True)
+    (evidence / "codeql_batch.sarif").write_text(
+        json.dumps({"runs": [{"tool": {"driver": {"rules": []}}, "results": []}]}),
+        encoding="utf-8",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        if "--overwrite" in argv:
+            # the `database create` step is what materializes the db directory
+            codeql_db_dir(config, batch_key).mkdir(parents=True, exist_ok=True)
+        return CommandResult(0, "", "", 20)
+
+    outcomes = stage_codeql(batch_key, [record], config, _FakeRunner(handler), TAXONOMY, FALLBACK)
+    assert outcomes["access_control-001"].record["status"] == STATUS_OK
+    assert not codeql_source_dir(config, batch_key).exists()
+    assert not codeql_db_dir(config, batch_key).exists()
+    assert codeql_compilation_cache(config).is_dir()
 
 
 def test_stage_codeql_preparation_errors_are_captured_per_batch(
