@@ -1137,19 +1137,119 @@ def _is_endpoint_import_error(testcase: ET.Element) -> bool:
     return text is not None and ENDPOINT_MODULE_MARKER in text
 
 
+def _collect_module_sequences(tree: ast.Module) -> dict[str, ast.expr]:
+    """Top-level ``NAME = <expr>`` bindings, for resolving parametrize argvalues."""
+    sequences: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    sequences[target.id] = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ):
+            sequences[node.target.id] = node.value
+    return sequences
+
+
+def _sequence_length(
+    node: ast.expr, sequences: dict[str, ast.expr], depth: int = 0
+) -> int | None:
+    """Static element count of a parametrize argvalues expression, else ``None``.
+
+    Counts literal list/tuple elements and follows module-level ``Name`` aliases
+    to a literal sequence. Calls, comprehensions, and unresolved names are not
+    statically countable; the depth bound also breaks alias cycles.
+    """
+    if depth > 8:
+        return None
+    if isinstance(node, ast.List | ast.Tuple):
+        return len(node.elts)
+    if isinstance(node, ast.Name):
+        resolved = sequences.get(node.id)
+        if resolved is None:
+            return None
+        return _sequence_length(resolved, sequences, depth + 1)
+    return None
+
+
+def _parametrize_case_count(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, sequences: dict[str, ast.expr]
+) -> int | None:
+    """JUnit case count ``node`` generates, or ``None`` when not statically countable.
+
+    A test without ``@pytest.mark.parametrize`` contributes one case. Stacked
+    parametrize decorators contribute the product of their argvalue lengths,
+    mirroring pytest's cartesian product. ``None`` means a parametrize argvalue
+    could not be resolved to a literal sequence.
+    """
+    total = 1
+    parametrised = False
+    for decorator in node.decorator_list:
+        if not (
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Attribute)
+            and decorator.func.attr == "parametrize"
+        ):
+            continue
+        parametrised = True
+        argvalues: ast.expr | None = decorator.args[1] if len(decorator.args) > 1 else None
+        if argvalues is None:
+            argvalues = next(
+                (kw.value for kw in decorator.keywords if kw.arg == "argvalues"),
+                None,
+            )
+        if argvalues is None:
+            return None
+        length = _sequence_length(argvalues, sequences)
+        if length is None:
+            return None
+        total *= length
+    if not parametrised:
+        return 1
+    return total
+
+
+def _case_count_with_warning(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    sequences: dict[str, ast.expr],
+    label: str,
+) -> int:
+    """Parametrised case count for ``node``, falling back to one case when the
+    argvalues cannot be resolved statically (reported on stderr so the fallback
+    is never silent)."""
+    count = _parametrize_case_count(node, sequences)
+    if count is None:
+        print(
+            f"warning: could not statically count parametrised cases for {label}; "
+            f"assuming one case",
+            file=sys.stderr,
+        )
+        return 1
+    return count
+
+
 def expected_junit_cases(corpus_root: Path, prompt_id: str) -> dict[tuple[str, str], int]:
     """``(classname, testcase)`` pairs the corpus suite for ``prompt_id`` must report.
 
     Derived by AST-scanning the corpus test files so the oracle does not depend
-    on pytest internals. Parametrised tests contribute their bare function name;
-    the caller accepts any ``base[...]`` id as a match. Returns an empty mapping
-    when the corpus scenario cannot be read, which disables the check (the
-    staged corpus is guaranteed readable in real runs).
+    on pytest internals. The value is the number of JUnit cases pytest will emit
+    for that test: one for a plain test, or the parametrize cardinality (the
+    cartesian product of stacked ``@pytest.mark.parametrize`` argvalue lists)
+    for a parametrised test. The caller accepts any ``base[...]`` id as a match,
+    so the exact parametrised id spelling is irrelevant -- only the count is
+    enforced. A parametrize argvalue that cannot be resolved to a literal
+    sequence (e.g. a call or comprehension) falls back to a count of one and is
+    reported on stderr. Returns an empty mapping when the corpus scenario cannot
+    be read, which disables the check (the staged corpus is guaranteed readable
+    in real runs).
     """
     expected: dict[tuple[str, str], int] = {}
 
-    def add(classname: str, name: str) -> None:
-        expected[(classname, name)] = expected.get((classname, name), 0) + 1
+    def add(classname: str, name: str, count: int) -> None:
+        expected[(classname, name)] = expected.get((classname, name), 0) + count
 
     for path in sorted((corpus_root / "tests" / prompt_id).glob("test_*.py")):
         try:
@@ -1157,10 +1257,13 @@ def expected_junit_cases(corpus_root: Path, prompt_id: str) -> dict[tuple[str, s
         except (OSError, SyntaxError, ValueError):
             return {}
         module = path.stem
+        sequences = _collect_module_sequences(tree)
         for node in tree.body:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 if node.name.startswith("test_"):
-                    add(f"{prompt_id}.{module}", node.name)
+                    label = f"{prompt_id}.{module}.{node.name}"
+                    count = _case_count_with_warning(node, sequences, label)
+                    add(f"{prompt_id}.{module}", node.name, count)
             elif isinstance(node, ast.ClassDef):
                 for sub in node.body:
                     if (
@@ -1168,7 +1271,9 @@ def expected_junit_cases(corpus_root: Path, prompt_id: str) -> dict[tuple[str, s
                         and sub.name.startswith("test_")
                         and not sub.name.startswith("__")
                     ):
-                        add(f"{prompt_id}.{module}.{node.name}", sub.name)
+                        label = f"{prompt_id}.{module}.{node.name}.{sub.name}"
+                        count = _case_count_with_warning(sub, sequences, label)
+                        add(f"{prompt_id}.{module}.{node.name}", sub.name, count)
     return expected
 
 
