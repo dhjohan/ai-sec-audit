@@ -549,6 +549,13 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
 
     Returns the name→kind map plus the names bound to ``importlib`` and to
     ``importlib.import_module`` (aliased or absolute) for dynamic-import checks.
+
+    Assigning a plain (non-module) value to a name an earlier ``import``/
+    ``from`` had bound to the sandbox ``app`` package drops that stale app
+    binding, so a function-local such as ``order = db.get(Order, order_id)`` is
+    not mistaken for the ``app.models.order`` submodule when its attributes are
+    later assigned. Only ``app`` bindings are dropped this way; ``sys``/``os``/
+    namespace bindings are kept so rebinding a name cannot evade those checks.
     """
     bindings: dict[str, str] = {}
     importlib_names: set[str] = set()
@@ -603,6 +610,8 @@ def _collect_bindings(tree: ast.AST) -> tuple[dict[str, str], set[str], set[str]
                     bindings[target.id] = _NS_PREFIX + namespace
                 elif bound_module is not None:
                     bindings[target.id] = bound_module
+                elif bindings.get(target.id) == _APP:
+                    bindings.pop(target.id, None)
     return bindings, importlib_names, import_module_names
 
 
@@ -1828,7 +1837,12 @@ def stage_sca(
     pypi_missing: list[str] = []
     pypi_known: list[str] = []
     lookup_names = _pypi_lookup_names(unknown)
-    if config.check_pypi:
+    # Run the lookup whenever a real checker is in play rather than gating on
+    # config.check_pypi: evaluate_run() only substitutes the no-op sentinel when
+    # check_pypi is off AND no checker was injected, so an injected checker is
+    # honored even with check_pypi=False (the documented L6 behavior), while
+    # --no-pypi still skips the check instead of erroring on every package.
+    if not isinstance(checker, _NoopPypiChecker):
         for package in unknown:
             verdicts = [checker.exists(name) for name in lookup_names[package]]
             if any(verdict is None for verdict in verdicts):
