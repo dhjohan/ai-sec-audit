@@ -868,6 +868,45 @@ def test_skip_existing_rejects_tampered_artifact(tmp_path: Path) -> None:
     assert code_path.read_text(encoding="utf-8") == BASE_CODE
 
 
+def test_skip_existing_invalidates_when_schema_context_changed(
+    tmp_path: Path,
+) -> None:
+    first = FakeBackend()
+    _generate(tmp_path, first, prompt_ids=["alpha-001"], arms=[Arm.A])
+    corpus, templates, config = _write_inputs(tmp_path)
+    manifest_path = (
+        tmp_path / "runs" / str(RUN_ID) / "fake-model" / "A" / "alpha-001" / "manifest.json"
+    )
+    original = GenerationManifest.model_validate_json(
+        manifest_path.read_text(encoding="utf-8")
+    )
+    (tmp_path / "sandbox_template" / "app" / "models" / "user.py").write_text(
+        "MODEL_CONTEXT_SENTINEL = 999\n", encoding="utf-8"
+    )
+
+    second = FakeBackend()
+    run = generate_runs(
+        corpus_path=corpus,
+        templates_path=templates,
+        config_path=config,
+        output_root=tmp_path / "runs",
+        sandbox_root=tmp_path,
+        run_id=RUN_ID,
+        prompt_ids=["alpha-001"],
+        arms=[Arm.A],
+        skip_existing=True,
+        backend_factory=lambda _target: second,
+    )
+    assert len(second.prompts) == 1
+    assert len(run.results) == 1
+    assert run.results[0].skipped is False
+    regenerated = GenerationManifest.model_validate_json(
+        manifest_path.read_text(encoding="utf-8")
+    )
+    assert regenerated.prompt.user_prompt_sha256 != original.prompt.user_prompt_sha256
+    assert regenerated.prompt.prompt_sha256 == original.prompt.prompt_sha256
+
+
 class CrlfBackend(FakeBackend):
     def complete(self, prompt: PromptRender, _target: ModelTarget) -> BackendResponse:
         self.prompts.append(prompt)
