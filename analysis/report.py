@@ -181,9 +181,11 @@ def summarize_evaluations(evaluations: Sequence[Mapping[str, Any]]) -> dict[str,
                 counts[count_field] += 1
                 arm_counts[count_field] += 1
                 pass_counts[count_field] += 1
+        package_names: set[str] = set()
         for field in PACKAGE_FIELDS:
-            for name in _string_list(record.get(field)):
-                packages[name] += 1
+            package_names.update(_string_list(record.get(field)))
+        for name in package_names:
+            packages[name] += 1
         errors = _error_messages(record.get("errors"))
         if errors:
             stage_errors.setdefault(status, []).append((target, arm, prompt, errors[0]))
