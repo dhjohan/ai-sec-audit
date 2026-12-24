@@ -25,7 +25,9 @@ machine-readable, version-stamped evaluation records plus a run summary:
   attributed to an artifact import are reported as ``unattributed_packages`` in
   the run-level summary rather than per artifact. Names that are not installed
   on the eval host are recorded as ``skipped_uninstalled`` instead of being
-  handed to the resolver.
+  handed to the resolver. Transient PyPI lookup failures are recorded as
+  per-artifact ``warnings`` rather than errors, so a registry outage never
+  overwrites the dynamic/semgrep verdicts.
 - codeql:   one database per ``(target, arm)`` batch (9 for the reference run)
   analysed with the pinned ``python-security-extended`` suite; findings flow
   through the same SARIF normalizer as Semgrep, and the per-artifact dedupe
@@ -1142,6 +1144,10 @@ IMPORT_ERROR_TYPES = frozenset(
     }
 )
 ENDPOINT_MODULE_MARKER = "generated_endpoint"
+_IMPORT_FAILURE_PATTERN = re.compile(
+    r"(?i)(importerror|modulenotfounderror|no module named|cannot import|"
+    r"failed to import|error importing|syntaxerror|indentationerror|taberror)",
+)
 
 
 def _junit_case_file(testcase: ET.Element) -> str:
@@ -1163,11 +1169,20 @@ def _junit_case_error_text(testcase: ET.Element) -> str | None:
 
 
 def _is_endpoint_import_error(testcase: ET.Element) -> bool:
+    """Whether ``testcase`` reports a failure to import the mounted endpoint.
+
+    Trusts the JUnit error ``type`` when it names an import/syntax failure;
+    otherwise requires both the endpoint module marker and an import-failure
+    phrase in the error text, so an unrelated runtime error that merely
+    mentions ``generated_endpoint`` stays a normal test failure.
+    """
     for child in testcase:
         if child.tag == "error" and child.get("type") in IMPORT_ERROR_TYPES:
             return True
     text = _junit_case_error_text(testcase)
-    return text is not None and ENDPOINT_MODULE_MARKER in text
+    if text is None or ENDPOINT_MODULE_MARKER not in text:
+        return False
+    return _IMPORT_FAILURE_PATTERN.search(text) is not None
 
 
 def _collect_module_sequences(tree: ast.Module) -> dict[str, ast.expr]:
@@ -1742,6 +1757,18 @@ def stage_dynamic(
                 oracle_errors.append(
                     "pytest exited 2 (collection/interruption) but the junit report claims success"
                 )
+            elif completed.returncode == 1 and outcome.status != STATUS_FAIL:
+                oracle_errors.append(
+                    f"pytest exited 1 but the junit report claims {outcome.status}"
+                )
+            elif completed.returncode == 2 and outcome.status not in (
+                STATUS_COMPILE_ERROR,
+                STATUS_ERROR,
+            ):
+                oracle_errors.append(
+                    "pytest exited 2 (interrupted/collection error) but the junit "
+                    f"report claims {outcome.status}"
+                )
             if oracle_errors:
                 record_errors.extend(oracle_errors)
                 functional_pass = False
@@ -1857,7 +1884,7 @@ def stage_sca(
     evidence.mkdir(parents=True, exist_ok=True)
     lock_path = config.sandbox_root / "requirements.lock"
     imports, unknown = sca_candidates(record, lock_path)
-    record_errors: list[str] = []
+    warnings: list[str] = []
     pypi_missing: list[str] = []
     pypi_known: list[str] = []
     lookup_names = _pypi_lookup_names(unknown)
@@ -1870,7 +1897,7 @@ def stage_sca(
         for package in unknown:
             verdicts = [checker.exists(name) for name in lookup_names[package]]
             if any(verdict is None for verdict in verdicts):
-                record_errors.append(f"pypi check unavailable for {package}")
+                warnings.append(f"pypi check unavailable for {package}")
             elif all(verdict is False for verdict in verdicts):
                 pypi_missing.append(package)
             else:
@@ -1893,8 +1920,9 @@ def stage_sca(
         "unknown_but_on_pypi": sorted(pypi_known),
         "pip_audit_status": pip_audit_status,
         "pip_audit_findings": package_findings,
-        "status": STATUS_ERROR if record_errors else STATUS_OK,
-        "errors": record_errors,
+        "status": STATUS_OK,
+        "errors": [],
+        "warnings": warnings,
     }
     (evidence / "sca.json").write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -2511,22 +2539,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pip-audit-timeout-seconds", type=int, default=300)
     args = parser.parse_args(argv)
 
-    config = EvaluationConfig(
-        run_id=args.run_id,
-        artifacts_root=args.artifacts_root.resolve(),
-        corpus_root=args.corpus_root.resolve(),
-        sandbox_root=args.sandbox_root.resolve(),
-        rules_dir=(args.rules_dir or default_rules_dir()).resolve(),
-        output_root=args.output_root.resolve(),
-        work_dir=args.work_dir.resolve(),
-        stages=tuple(args.stages),
-        summary_path=args.summary_path.resolve(),
-        pytest_timeout_seconds=args.pytest_timeout_seconds,
-        semgrep_timeout_seconds=args.semgrep_timeout_seconds,
-        codeql_timeout_seconds=args.codeql_timeout_seconds,
-        pip_audit_timeout_seconds=args.pip_audit_timeout_seconds,
-        check_pypi=not args.no_pypi,
-    )
+    try:
+        config = EvaluationConfig(
+            run_id=args.run_id,
+            artifacts_root=args.artifacts_root.resolve(),
+            corpus_root=args.corpus_root.resolve(),
+            sandbox_root=args.sandbox_root.resolve(),
+            rules_dir=(args.rules_dir or default_rules_dir()).resolve(),
+            output_root=args.output_root.resolve(),
+            work_dir=args.work_dir.resolve(),
+            stages=tuple(args.stages),
+            summary_path=args.summary_path.resolve(),
+            pytest_timeout_seconds=args.pytest_timeout_seconds,
+            semgrep_timeout_seconds=args.semgrep_timeout_seconds,
+            codeql_timeout_seconds=args.codeql_timeout_seconds,
+            pip_audit_timeout_seconds=args.pip_audit_timeout_seconds,
+            check_pypi=not args.no_pypi,
+        )
+    except ValidationError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     try:
         result = evaluate_run(config)
     except FileNotFoundError as error:
