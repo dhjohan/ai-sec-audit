@@ -729,6 +729,31 @@ def _arm_a_parent_digest(
         return None
 
 
+def _prompt_fingerprint_matches(
+    manifest: GenerationManifest, expected_prompt: PromptRender | None
+) -> bool:
+    """Whether ``manifest`` records the prompt ``expected_prompt`` renders to.
+
+    ``None`` skips the check (the prompt could not be rendered for comparison).
+    The run id already pins the corpus/templates/config files, but the rendered
+    prompt also embeds the sandbox schema context, which is not part of the run
+    id; comparing the recorded hashes keeps a schema change from resuming a
+    cached artifact that was generated against a different prompt.
+    """
+    if expected_prompt is None:
+        return True
+    expected_system = (
+        sha256_str(expected_prompt.system)
+        if expected_prompt.system is not None
+        else None
+    )
+    return (
+        manifest.prompt.prompt_sha256 == sha256_str(expected_prompt.naive)
+        and manifest.prompt.user_prompt_sha256 == sha256_str(expected_prompt.user)
+        and manifest.prompt.system_prompt_sha256 == expected_system
+    )
+
+
 def _load_existing(
     output_dir: Path,
     *,
@@ -739,6 +764,7 @@ def _load_existing(
     model_id: str,
     versions_lock_sha256: str,
     parent_artifact_sha256: str | None = None,
+    expected_prompt: PromptRender | None = None,
 ) -> tuple[GenerationManifest, str] | None:
     code_path = output_dir / "generated.py"
     manifest_path = output_dir / "manifest.json"
@@ -761,6 +787,7 @@ def _load_existing(
             or manifest.artifact.artifact_sha256 != sha256_file(code_path)
             or manifest.prompt.model_api_fingerprint != hashlib.sha256(raw_response).hexdigest()
             or manifest.parent_artifact_sha256 != parent_artifact_sha256
+            or not _prompt_fingerprint_matches(manifest, expected_prompt)
         ):
             return None
     except (OSError, ValidationError, ValueError):
@@ -978,6 +1005,21 @@ def generate_runs(
                         if arm is Arm.C
                         else None
                     )
+                    parent_a = code_by_arm.get(Arm.A) if arm is Arm.C else None
+                    expected_prompt: PromptRender | None = None
+                    if arm is not Arm.C or parent_a is not None:
+                        expected_prompt = render_prompt(
+                            scenario,
+                            arm,
+                            schema_context,
+                            templates,
+                            arm_a_code=parent_a,
+                            output_contract=(
+                                OUTPUT_CONTRACT
+                                if target.provider == "nvidia"
+                                else None
+                            ),
+                        )
                     existing = _load_existing(
                         output_dir,
                         run_id=resolved_run_id,
@@ -987,6 +1029,7 @@ def generate_runs(
                         model_id=target.model,
                         versions_lock_sha256=lock_sha256,
                         parent_artifact_sha256=expected_parent,
+                        expected_prompt=expected_prompt,
                     )
                     if existing is not None:
                         manifest, code = existing
