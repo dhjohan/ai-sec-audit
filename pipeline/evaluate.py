@@ -2012,6 +2012,9 @@ def stage_codeql(
                 break
     except (OSError, subprocess.TimeoutExpired) as error:
         batch_error = f"codeql stage failed: {error}"
+    finally:
+        shutil.rmtree(codeql_source_dir(config, batch_key), ignore_errors=True)
+        shutil.rmtree(codeql_db_dir(config, batch_key), ignore_errors=True)
     findings_by_prompt: dict[str, list[NormalizedFinding]] = {
         record.prompt_id: [] for record in records
     }
