@@ -79,7 +79,7 @@ def _summary() -> dict[str, Any]:
         "semgrep_findings_total": 4,
         "semgrep_raw_findings_total": 6,
         "manual_triage": ["CWE-276", "CWE-116"],
-        "pip_audit_status": "ok",
+        "pip_audit_status": "pass",
         "pypi_missing_packages_total": 1,
     }
 
@@ -288,7 +288,7 @@ def test_supply_chain_metrics_and_sorted_manual_triage() -> None:
 
     assert "| semgrep_findings_total | 4 |" in text
     assert "| semgrep_raw_findings_total | 6 |" in text
-    assert "| pip_audit_status | ok |" in text
+    assert "| pip_audit_status | pass |" in text
     assert "| pypi_missing_packages_total | 1 |" in text
     assert "manual triage: CWE-116, CWE-276" in text
 
