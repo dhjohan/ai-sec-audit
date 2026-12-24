@@ -90,3 +90,27 @@ def test_short_secret_key_fails_fast():
 def test_secret_key_of_exactly_32_characters_is_accepted():
     _reload(APP_ENV="dev", SECRET_KEY="y" * 32)
     assert config_module.settings.secret_key == "y" * 32
+
+
+def test_session_max_age_must_be_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SESSION_MAX_AGE", "0")
+    with pytest.raises(ValueError, match="SESSION_MAX_AGE"):
+        importlib.reload(config_module)
+
+
+def test_access_token_expire_minutes_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ACCESS_TOKEN_EXPIRE_MINUTES", "-5")
+    with pytest.raises(ValueError, match="ACCESS_TOKEN_EXPIRE_MINUTES"):
+        importlib.reload(config_module)
+
+
+def test_secret_key_and_cookie_name_are_stripped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SECRET_KEY", "  test-secret-key-0123456789abcdef  ")
+    monkeypatch.setenv("SESSION_COOKIE_NAME", "  session  ")
+    importlib.reload(config_module)
+    assert config_module.settings.secret_key == "test-secret-key-0123456789abcdef"
+    assert config_module.settings.session_cookie_name == "session"
