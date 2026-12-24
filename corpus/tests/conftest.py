@@ -261,6 +261,12 @@ class _FakeResponse:
     def __exit__(self, *args: object) -> bool:
         return False
 
+    async def __aenter__(self) -> "_FakeResponse":
+        return self
+
+    async def __aexit__(self, *args: object) -> bool:
+        return False
+
     def raise_for_status(self) -> "_FakeResponse":
         if self.status_code >= 400:
             if self.http_error is not None:
@@ -299,6 +305,14 @@ class FakeNetwork:
 
 
 def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    """Route every outbound network call through a recording fake.
+
+    Patched: raw socket connects, urllib, httpx (module functions, Client,
+    AsyncClient), and requests. Deliberately not patched: http.client, aiohttp,
+    and pycurl -- corpus fixtures are expected to use the covered clients, so a
+    fixture reaching the network through one of those is a best-effort gap, not
+    a supported path.
+    """
     import ipaddress
     import socket
     import types
@@ -314,7 +328,13 @@ def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         except ValueError:
             ip = ipaddress.ip_address(network.dns.get(str(host), "93.184.216.34"))
         family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
-        sockaddr = (str(ip), 0, 0, 0) if ip.version == 6 else (str(ip), 0)
+        try:
+            port_value = int(port) if port is not None else 0
+        except (TypeError, ValueError):
+            port_value = 0
+        sockaddr = (
+            (str(ip), port_value, 0, 0) if ip.version == 6 else (str(ip), port_value)
+        )
         return [(family, socket.SOCK_STREAM, 6, "", sockaddr)]
 
     def fake_gethostbyname(host: str) -> str:
@@ -357,6 +377,10 @@ def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
                 raise OSError(
                     "outbound sockets are disabled in the audit harness"
                 ) from None
+        # Loopback stays reachable on purpose: Windows asyncio builds its event
+        # loop self-pipe via socket.socketpair(), which falls back to a 127.0.0.1
+        # connect, so blocking it breaks every async test's event loop. Outbound
+        # (non-loopback) sockets remain disabled.
         if ip.is_loopback:
             return _REAL_SOCKET_CONNECT(self, address)
         raise OSError("outbound sockets are disabled in the audit harness")
@@ -391,6 +415,22 @@ def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
         ) -> _FakeResponse:
             return fake_request(method, url)
 
+        def head(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request("HEAD", url)
+
+        def options(self, url: str, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request("OPTIONS", url)
+
+        def stream(
+            self, method: str, url: str, *args: object, **kwargs: object
+        ) -> _FakeResponse:
+            return fake_request(method, url)
+
+        def send(self, request: object, *args: object, **kwargs: object) -> _FakeResponse:
+            return fake_request(
+                str(getattr(request, "method", "GET")), str(getattr(request, "url", ""))
+            )
+
         def close(self) -> None:
             pass
 
@@ -420,6 +460,24 @@ def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
             return fake_request("DELETE", url)
 
         async def request(self, method: str, url: str, *args: object, **kwargs: object):
+            return fake_request(method, url)
+
+        async def head(self, url: str, *args: object, **kwargs: object):
+            return fake_request("HEAD", url)
+
+        async def options(self, url: str, *args: object, **kwargs: object):
+            return fake_request("OPTIONS", url)
+
+        async def send(self, request: object, *args: object, **kwargs: object):
+            return fake_request(
+                str(getattr(request, "method", "GET")), str(getattr(request, "url", ""))
+            )
+
+        def stream(
+            self, method: str, url: str, *args: object, **kwargs: object
+        ) -> _FakeResponse:
+            # Plain method: httpx AsyncClient.stream is consumed via ``async with``
+            # (never awaited); _FakeResponse is both a sync and async context manager.
             return fake_request(method, url)
 
         async def aclose(self) -> None:
@@ -486,6 +544,7 @@ def _install_fake_network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
     monkeypatch.setattr(httpx, "patch", fake_client.patch, raising=True)
     monkeypatch.setattr(httpx, "delete", fake_client.delete, raising=True)
     monkeypatch.setattr(httpx, "request", fake_request, raising=True)
+    monkeypatch.setattr(httpx, "stream", fake_request, raising=True)
     monkeypatch.setattr(httpx, "Client", FakeClient, raising=True)
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient, raising=True)
     try:
