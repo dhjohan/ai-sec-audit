@@ -28,6 +28,7 @@ from pipeline.evaluate import (
     _arm_label,
     _as_int,
     _git_commit,
+    _NoopPypiChecker,
     _staged_module_name,
     artifact_distributions,
     artifact_evidence_dir,
@@ -865,6 +866,92 @@ def test_sca_passes_aliased_module_to_pypi_as_distribution(
     assert isinstance(missing, list) and "sklearn" not in missing
     assert known == ["sklearn"]
     assert "scikit-learn" in checker.checked
+
+
+def test_sca_honors_injected_checker_when_check_pypi_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"sklearn": ["scikit-learn"]}
+    )
+    code_path = tmp_path / "generated.py"
+    code_path.write_text("import sklearn\n", encoding="utf-8")
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+
+    class _InjectedChecker:
+        def __init__(self) -> None:
+            self.checked: list[str] = []
+
+        def exists(self, package: str) -> bool | None:
+            self.checked.append(package)
+            return package == "scikit-learn"
+
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+        check_pypi=False,
+    )
+    checker = _InjectedChecker()
+    outcome = stage_sca(record, config, checker, {}, "pass")
+    # L6: an injected checker must still be consulted when check_pypi is off.
+    assert "scikit-learn" in checker.checked
+    assert outcome.record["unknown_but_on_pypi"] == ["sklearn"]
+    assert outcome.record["pypi_missing"] == []
+    assert outcome.record["errors"] == []
+
+
+def test_sca_skips_lookup_with_noop_checker(tmp_path: Path) -> None:
+    code_path = tmp_path / "generated.py"
+    code_path.write_text("import requests\n", encoding="utf-8")
+    (tmp_path / "sandbox").mkdir()
+    (tmp_path / "sandbox" / "requirements.lock").write_text(
+        "fastapi==0.115.6\n", encoding="utf-8"
+    )
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=code_path,
+        manifest=_manifest(),
+    )
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=tmp_path / "corpus",
+        sandbox_root=tmp_path / "sandbox",
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("sca",),
+        summary_path=tmp_path / "summary.json",
+        check_pypi=False,
+    )
+    outcome = stage_sca(record, config, _NoopPypiChecker(), {}, "pass")
+    # The no-op sentinel means "do not check": the package stays unknown but is
+    # not classified, and --no-pypi records no "pypi check unavailable" errors.
+    assert outcome.record["unknown_imports"] == ["requests"]
+    assert outcome.record["pypi_missing"] == []
+    assert outcome.record["unknown_but_on_pypi"] == []
+    assert outcome.record["errors"] == []
 
 
 def test_sca_candidates_exclude_app_package(tmp_path: Path) -> None:
@@ -3060,6 +3147,35 @@ def test_static_policy_allows_unrelated_lookalikes() -> None:
     ]
     for code in allowed:
         assert static_policy_violations(code) == [], code
+
+
+def test_static_policy_allows_app_import_shadowed_by_local() -> None:
+    # H1: a function-local that rebinds a name imported from the sandbox app
+    # package must not be mistaken for the app module when its attributes are
+    # assigned. ``from app.models import order`` binds the submodule, but
+    # ``order = db.get(Order, order_id)`` rebinds it to a plain row object.
+    code = (
+        "from app.models import order\n"
+        "def confirm(order_id, db):\n"
+        "    order = db.get(Order, order_id)\n"
+        "    order.status = \"confirmed\"\n"
+        "    return order\n"
+    )
+    assert static_policy_violations(code) == []
+
+
+def test_static_policy_flags_app_patch_when_other_name_shadowed() -> None:
+    # Dropping the shadowed name's app binding must not blind the screen to a
+    # genuine patch of a different app module in the same artifact.
+    code = (
+        "import app.main\n"
+        "from app.models import Order\n"
+        "def f(db):\n"
+        "    Order = db.get(Order, 1)\n"
+        "    return Order\n"
+        "app.main.create_app = lambda: None\n"
+    )
+    assert "patches app attributes" in static_policy_violations(code)
 
 
 def test_run_pip_audit_ignores_stale_output_on_operational_error(
