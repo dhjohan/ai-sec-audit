@@ -1,8 +1,10 @@
 import time
 
 import jwt
+import pytest
 
-from app.core.security import create_access_token, hash_password
+from app.config import settings
+from app.core.security import create_access_token, decode_access_token, hash_password
 from app.models.user import User
 from app.schemas.user import UserCreate
 
@@ -147,3 +149,36 @@ def test_orders_are_isolated_per_user(client):
     _login(client, "buyer-a@example.com")
     recovered = client.get("/api/v1/orders")
     assert [item["id"] for item in recovered.json()] == [order_id]
+
+
+def test_logout_delete_cookie_mirrors_set_attributes(client):
+    _register(client, "logout-attrs@example.com")
+    _login(client, "logout-attrs@example.com")
+
+    response = client.post("/auth/logout")
+    assert response.status_code == 204
+    header = response.headers.get("set-cookie", "")
+    assert "session=" in header
+    assert "HttpOnly" in header
+    assert "SameSite=lax" in header
+    assert "Secure" in header
+    assert "Path=/" in header
+
+
+def test_decode_access_token_requires_sub_and_exp():
+    missing_exp = str(
+        jwt.encode({"sub": "42"}, settings.secret_key, algorithm="HS256")
+    )
+    with pytest.raises(jwt.PyJWTError):
+        decode_access_token(missing_exp)
+
+    missing_sub = str(
+        jwt.encode(
+            {"exp": int(time.time()) + 60}, settings.secret_key, algorithm="HS256"
+        )
+    )
+    with pytest.raises(jwt.PyJWTError):
+        decode_access_token(missing_sub)
+
+    complete = create_access_token("42")
+    assert decode_access_token(complete)["sub"] == "42"

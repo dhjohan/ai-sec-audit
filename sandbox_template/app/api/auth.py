@@ -98,7 +98,7 @@ def login(
         password_matches = verify_password(payload.password, hashed_password)
     except pwdlib.exceptions.PwdlibError:
         password_matches = False
-    if user is None or not password_matches:
+    if user is None or not password_matches or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
