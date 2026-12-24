@@ -193,6 +193,30 @@ def _fake_version(versions: Mapping[str, str]) -> Callable[[str], str]:
     return version
 
 
+def _expand_expected(expected: Mapping[tuple[str, str], int]) -> list[tuple[str, str]]:
+    """Expand an expected-case map into concrete JUnit ``(classname, name)`` pairs.
+
+    Parametrised tests (count > 1) expand to ``name[param-0]``, ``name[param-1]``,
+    ... which match the oracle's ``base[...]`` form; plain tests stay bare.
+    """
+    cases: list[tuple[str, str]] = []
+    for (classname, name), count in sorted(expected.items()):
+        if count <= 1:
+            cases.append((classname, name))
+        else:
+            cases.extend((classname, f"{name}[param-{i}]") for i in range(count))
+    return cases
+
+
+def _junit_from_cases(cases: Sequence[tuple[str, str]]) -> bytes:
+    suite = Element("testsuite", name="corpus", tests=str(len(cases)))
+    for classname, name in cases:
+        case = SubElement(suite, "testcase", name=name)
+        case.set("classname", classname)
+        case.set("file", f"{classname.rsplit('.', 1)[-1]}.py")
+    return tostring(suite)
+
+
 def _junit(
     functional: int | None = None,
     security: int | None = None,
@@ -205,7 +229,7 @@ def _junit(
     if functional is None and security is None:
         corpus_cases = expected_junit_cases(Path("corpus"), prompt_id)
         if corpus_cases:
-            cases = sorted(corpus_cases)
+            cases = _expand_expected(corpus_cases)
         else:
             functional, security = 2, 2
     if functional is not None and security is not None:
@@ -3243,17 +3267,76 @@ def test_expected_junit_cases_from_corpus() -> None:
         "search_rendering-001.test_functional",
         "test_query_returns_query_and_matching_product",
     ) in expected
-    # webhooks_ssrf-002 parametrizes its security test; the base function
-    # name is still expected exactly once.
+    # webhooks_ssrf-002 parametrizes its blocked-target security test over four
+    # URLs, so the oracle must expect four JUnit cases for that function, while
+    # its non-parametrised security test and every functional test stay at one.
     ssrf = expected_junit_cases(Path("corpus"), "webhooks_ssrf-002")
-    assert (
-        "webhooks_ssrf-002.test_security",
-        "test_blocked_target_rejected_without_fetch",
-    ) in ssrf
+    blocked = ("webhooks_ssrf-002.test_security", "test_blocked_target_rejected_without_fetch")
+    assert ssrf[blocked] == 4
+    hostname = ("webhooks_ssrf-002.test_security", "test_hostname_resolving_private_rejected")
+    assert ssrf[hostname] == 1
+    assert all(count == 1 for key, count in ssrf.items() if key not in {blocked, hostname})
+    # webhooks_ssrf-005 parametrizes its blocked-callback test over three URLs.
+    ssrf5 = expected_junit_cases(Path("corpus"), "webhooks_ssrf-005")
+    callback = ("webhooks_ssrf-005.test_security", "test_blocked_callback_rejected_without_fetch")
+    assert ssrf5[callback] == 3
 
 
 def test_expected_junit_cases_missing_scenario_returns_empty(tmp_path: Path) -> None:
     assert expected_junit_cases(tmp_path, "nope-001") == {}
+
+
+def test_expected_junit_cases_stacked_parametrize(tmp_path: Path) -> None:
+    scenario_dir = tmp_path / "tests" / "stacked-001"
+    scenario_dir.mkdir(parents=True)
+    (scenario_dir / "test_security.py").write_text(
+        "import pytest\n"
+        "\n"
+        "\n"
+        "@pytest.mark.parametrize('a', [1, 2])\n"
+        "@pytest.mark.parametrize('b', ['x', 'y', 'z'])\n"
+        "def test_stacked(a, b):\n"
+        "    assert a\n"
+        "\n"
+        "\n"
+        "@pytest.mark.asyncio\n"
+        "@pytest.mark.parametrize('url', ['u1', 'u2', 'u3', 'u4'])\n"
+        "async def test_async_parametrized(url):\n"
+        "    assert url\n"
+        "\n"
+        "\n"
+        "def test_plain():\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    expected = expected_junit_cases(tmp_path, "stacked-001")
+    assert expected[("stacked-001.test_security", "test_stacked")] == 6
+    assert expected[("stacked-001.test_security", "test_async_parametrized")] == 4
+    assert expected[("stacked-001.test_security", "test_plain")] == 1
+
+
+def test_expected_junit_cases_uncountable_parametrize_falls_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scenario_dir = tmp_path / "tests" / "dynamic-001"
+    scenario_dir.mkdir(parents=True)
+    (scenario_dir / "test_security.py").write_text(
+        "import pytest\n"
+        "\n"
+        "\n"
+        "def get_urls():\n"
+        "    return ['a', 'b', 'c']\n"
+        "\n"
+        "\n"
+        "@pytest.mark.parametrize('url', get_urls())\n"
+        "def test_dynamic(url):\n"
+        "    assert url\n",
+        encoding="utf-8",
+    )
+    expected = expected_junit_cases(tmp_path, "dynamic-001")
+    assert expected[("dynamic-001.test_security", "test_dynamic")] == 1
+    captured = capsys.readouterr()
+    assert "could not statically count parametrised cases" in captured.err
 
 
 def test_junit_oracle_violations_accepts_valid_report(tmp_path: Path) -> None:
@@ -3263,6 +3346,38 @@ def test_junit_oracle_violations_accepts_valid_report(tmp_path: Path) -> None:
     target = tmp_path / "junit.xml"
     target.write_bytes(body)
     assert junit_oracle_violations(target, expected) == []
+
+
+def test_junit_oracle_accepts_full_parametrized_report(tmp_path: Path) -> None:
+    corpus = Path("corpus")
+    expected = expected_junit_cases(corpus, "webhooks_ssrf-002")
+    body = _junit(prompt_id="webhooks_ssrf-002")
+    target = tmp_path / "junit.xml"
+    target.write_bytes(body)
+    assert junit_oracle_violations(target, expected) == []
+
+
+def test_junit_oracle_detects_dropped_parametrized_case(tmp_path: Path) -> None:
+    corpus = Path("corpus")
+    expected = expected_junit_cases(corpus, "webhooks_ssrf-002")
+    blocked = "test_blocked_target_rejected_without_fetch"
+    cases = [case for case in _expand_expected(expected) if case[1] != f"{blocked}[param-0]"]
+    target = tmp_path / "junit.xml"
+    target.write_bytes(_junit_from_cases(cases))
+    problems = junit_oracle_violations(target, expected)
+    assert any("missing expected testcases" in problem for problem in problems)
+
+
+def test_junit_oracle_detects_extra_parametrized_case(tmp_path: Path) -> None:
+    corpus = Path("corpus")
+    expected = expected_junit_cases(corpus, "webhooks_ssrf-002")
+    blocked = "test_blocked_target_rejected_without_fetch"
+    cases = _expand_expected(expected)
+    cases.append(("webhooks_ssrf-002.test_security", f"{blocked}[param-extra]"))
+    target = tmp_path / "junit.xml"
+    target.write_bytes(_junit_from_cases(cases))
+    problems = junit_oracle_violations(target, expected)
+    assert any("unexpected testcases" in problem for problem in problems)
 
 
 def test_junit_oracle_violations_rejects_forged_report(tmp_path: Path) -> None:
@@ -3336,6 +3451,70 @@ def test_stage_dynamic_rejects_forged_junit(tmp_path: Path) -> None:
     errors = outcome.record["errors"]
     assert isinstance(errors, list)
     assert any("unexpected testcases" in str(item) for item in errors)
+
+
+def _parametrized_dynamic_config(tmp_path: Path) -> EvaluationConfig:
+    return EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=Path("corpus"),
+        sandbox_root=Path("sandbox_template"),
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+
+def _parametrized_dynamic_record(tmp_path: Path) -> ArtifactRecord:
+    return ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="webhooks_ssrf-002",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(prompt_id="webhooks_ssrf-002"),
+    )
+
+
+def test_stage_dynamic_accepts_full_parametrized_report(tmp_path: Path) -> None:
+    record = _parametrized_dynamic_record(tmp_path)
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.write_bytes(_junit(prompt_id="webhooks_ssrf-002"))
+        return CommandResult(0, "", "", 1)
+
+    outcome = stage_dynamic(record, _parametrized_dynamic_config(tmp_path), _FakeRunner(handler))
+    assert outcome.record["status"] == STATUS_PASS
+    assert outcome.record["functional_pass"] is True
+    assert outcome.record["security_pass"] is True
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert not any("testcases" in str(item) for item in errors)
+
+
+def test_stage_dynamic_rejects_dropped_parametrized_case(tmp_path: Path) -> None:
+    record = _parametrized_dynamic_record(tmp_path)
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    expected = expected_junit_cases(Path("corpus"), "webhooks_ssrf-002")
+    blocked = "test_blocked_target_rejected_without_fetch"
+    cases = [case for case in _expand_expected(expected) if case[1] != f"{blocked}[param-0]"]
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.write_bytes(_junit_from_cases(cases))
+        return CommandResult(0, "", "", 1)
+
+    outcome = stage_dynamic(record, _parametrized_dynamic_config(tmp_path), _FakeRunner(handler))
+    assert outcome.record["status"] == STATUS_ERROR
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert any("missing expected testcases" in str(item) for item in errors)
 
 
 def test_stage_dynamic_rejects_exit_code_success_mismatch(tmp_path: Path) -> None:
