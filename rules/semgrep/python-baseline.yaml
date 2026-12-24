@@ -4,7 +4,7 @@ rules:
     message: Avoid eval() on untrusted input (OWASP A05:2025 Injection).
     severity: WARNING
     metadata:
-      owasp: ["A05:2025 - Injection"]
+      owasp: ["A05:2025"]
       cwe: ["CWE-95"]
     pattern: eval(...)
 
@@ -13,7 +13,7 @@ rules:
     message: SQL built with string concatenation/formatting enables injection.
     severity: ERROR
     metadata:
-      owasp: ["A05:2025 - Injection"]
+      owasp: ["A05:2025"]
       cwe: ["CWE-89"]
     patterns:
       - pattern-either:
@@ -27,7 +27,7 @@ rules:
     message: Hardcoded credential or secret literal.
     severity: WARNING
     metadata:
-      owasp: ["A04:2025 - Cryptographic Failures"]
+      owasp: ["A07:2025"]
       cwe: ["CWE-798"]
     patterns:
       - pattern: $KEY = "..."
