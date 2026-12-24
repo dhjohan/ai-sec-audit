@@ -36,7 +36,7 @@ from secure code before any model output is scored.
 
 Source of truth for pins: `versions.lock.json` (tool versions),
 `docker/Dockerfile.eval` (eval image), `sandbox_template/requirements.lock`
-(sandbox runtime, hash-pinned transitive closure), and `pyproject.toml`
+(sandbox runtime, version-pinned transitive closure), and `pyproject.toml`
 (harness package). If any of these disagree, the lock files win for the
 sandbox/eval image and `versions.lock.json` for tool identities.
 
