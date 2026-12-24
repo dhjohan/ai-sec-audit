@@ -35,6 +35,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
+from pipeline.evaluate import SEMGREP_RULE_FILES
+
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "corpus" / "tests"
 CALIBRATION = ROOT / "corpus" / "calibration"
@@ -107,11 +109,14 @@ def _print_subprocess_output(
 
 
 def _stage_workspace(work_root: Path, scenario: str) -> Path:
-    """Copy the sandbox app and corpus tests into a disposable per-scenario tree.
+    """Copy the sandbox app and this scenario's corpus tests into a throwaway tree.
 
     The corpus conftest resolves the sandbox relative to its own location, so a
     private copy gives the calibration run its own ``generated_endpoint.py`` to
-    mount into; the caller is responsible for deleting the tree afterwards.
+    mount into; the caller is responsible for deleting the tree afterwards. Only
+    the requested scenario's tests are staged (plus the shared ``conftest.py``
+    and ``pytest.ini``), keeping the relative layout pytest expects without
+    copying the other 49 scenarios on every run.
     """
     root = work_root / f"{scenario}-{uuid.uuid4().hex}"
     if root.exists():
@@ -120,7 +125,11 @@ def _stage_workspace(work_root: Path, scenario: str) -> Path:
     shutil.copytree(
         ROOT / "sandbox_template", root / "sandbox_template", ignore=CALIBRATION_STAGE_IGNORE
     )
-    shutil.copytree(TESTS, root / "corpus" / "tests", ignore=CALIBRATION_STAGE_IGNORE)
+    tests_dest = root / "corpus" / "tests"
+    tests_dest.mkdir(parents=True)
+    shutil.copy2(TESTS / "conftest.py", tests_dest / "conftest.py")
+    shutil.copy2(TESTS / "pytest.ini", tests_dest / "pytest.ini")
+    shutil.copytree(TESTS / scenario, tests_dest / scenario, ignore=CALIBRATION_STAGE_IGNORE)
     return root
 
 
@@ -183,9 +192,10 @@ def _pytest(
 
 
 def _semgrep(endpoint: Path) -> list[str]:
-    configs = sorted(RULES.rglob("*.y*ml"))
-    if not configs:
-        raise SystemExit("no Semgrep configs under rules/semgrep")
+    missing = [name for name in SEMGREP_RULE_FILES if not (RULES / name).is_file()]
+    if missing:
+        raise SystemExit(f"missing Semgrep rule files: {', '.join(missing)}")
+    configs = [RULES / name for name in SEMGREP_RULE_FILES]
     command = [
         _semgrep_bin(),
         "--quiet",
@@ -302,7 +312,19 @@ def _summarize(report: list[ScenarioReport]) -> CalibrationSummary:
     )
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` via a temp file + replace, creating parents."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _append_history(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     previous = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     if not previous or previous[-1] != line:
         with path.open("a", encoding="utf-8") as handle:
@@ -408,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(payload)
     if args.output:
-        Path(args.output).write_text(payload + "\n", encoding="utf-8")
+        _atomic_write_text(Path(args.output), payload + "\n")
     if args.history:
         line = json.dumps(
             {"scope": args.domain or "all", "summary": summary}, sort_keys=True

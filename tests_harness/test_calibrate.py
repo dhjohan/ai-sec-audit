@@ -15,6 +15,7 @@ from pipeline.calibrate import (
     ScenarioReport,
     VariantResult,
     _append_history,
+    _atomic_write_text,
     _git_commit,
     _pytest,
     _secure_ok,
@@ -62,6 +63,26 @@ def test_append_history_roundtrips_utf8(tmp_path: Path) -> None:
     _append_history(history, line)
     _append_history(history, line)
     assert history.read_text(encoding="utf-8").splitlines() == [line]
+
+
+def test_append_history_creates_missing_parent(tmp_path: Path) -> None:
+    history = tmp_path / "nested" / "deep" / "history.jsonl"
+    _append_history(history, '{"a": 1}')
+    assert history.read_text(encoding="utf-8").splitlines() == ['{"a": 1}']
+
+
+def test_atomic_write_text_creates_parent_and_leaves_no_temp(tmp_path: Path) -> None:
+    target = tmp_path / "nested" / "deep" / "report.json"
+    _atomic_write_text(target, '{"ok": true}\n')
+    assert target.read_text(encoding="utf-8") == '{"ok": true}\n'
+    assert [p.name for p in target.parent.iterdir()] == ["report.json"]
+
+
+def test_atomic_write_text_overwrites_existing(tmp_path: Path) -> None:
+    target = tmp_path / "report.json"
+    _atomic_write_text(target, "first\n")
+    _atomic_write_text(target, "second\n")
+    assert target.read_text(encoding="utf-8") == "second\n"
 
 
 def test_summarize_counts_sast_only_dast_only_both_and_neither() -> None:
@@ -311,6 +332,7 @@ def test_stage_workspace_copies_sandbox_and_corpus_excluding_caches(
         ).is_file()
         assert not (stage / "sandbox_template" / ".mypy_cache").exists()
         assert not (stage / "corpus" / "tests" / "__pycache__").exists()
+        assert not (stage / "corpus" / "tests" / "access_control-002").exists()
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     assert not stage.exists()
