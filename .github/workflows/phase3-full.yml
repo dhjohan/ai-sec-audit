@@ -49,7 +49,7 @@ jobs:
           set -e
           echo "$RUN_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
             || { echo "run_id must be a 36-char UUID (8-4-4-4-12 lowercase hex)" >&2; exit 1; }
-          echo "$EXPECTED" | grep -Eq '^[0-9]+$' \
+          echo "$EXPECTED" | grep -Eq '^[1-9][0-9]*$' \
             || { echo "expected_artifacts must be a positive integer" >&2; exit 1; }
           echo "$ZIP_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
             || { echo "zip_sha256 must be a 64-char lowercase hex digest" >&2; exit 1; }
