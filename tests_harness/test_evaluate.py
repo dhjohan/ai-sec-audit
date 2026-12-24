@@ -661,6 +661,52 @@ def test_parse_junit_import_error_by_traceback_is_compile_error(tmp_path: Path) 
     assert "generated_endpoint" in str(outcome.error)
 
 
+def test_parse_junit_runtime_error_mentioning_endpoint_is_not_import_error(
+    tmp_path: Path,
+) -> None:
+    suite = Element("testsuite", name="corpus", tests="2")
+    case = SubElement(
+        suite, "testcase", name="test_functional_x", file="test_functional.py"
+    )
+    error = SubElement(
+        case, "error", message="boom in generated_endpoint", type="RuntimeError"
+    )
+    error.text = (
+        "Traceback (most recent call last):\n"
+        '  File "sandbox_template/app/generated_endpoint.py", line 9\n'
+        "RuntimeError: boom in generated_endpoint\n"
+    )
+    path = tmp_path / "runtime-mention.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_FAIL
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is False
+    assert outcome.error is None
+
+
+def test_parse_junit_untyped_import_error_text_is_compile_error(
+    tmp_path: Path,
+) -> None:
+    suite = Element("testsuite", name="corpus", tests="2")
+    case = SubElement(
+        suite, "testcase", name="test_functional_setup", file="test_functional.py"
+    )
+    error = SubElement(case, "error", message="collection failed")
+    error.text = (
+        "Traceback (most recent call last):\n"
+        '  File "sandbox_template/app/generated_endpoint.py", line 3\n'
+        "ImportError: cannot import name 'router'\n"
+    )
+    path = tmp_path / "untyped-import.xml"
+    path.write_bytes(tostring(suite))
+    outcome = parse_junit(path)
+    assert outcome.status == STATUS_COMPILE_ERROR
+    assert outcome.functional_pass is False
+    assert outcome.security_pass is False
+    assert "generated_endpoint" in str(outcome.error)
+
+
 def test_parse_junit_unreadable_xml_is_error(tmp_path: Path) -> None:
     path = tmp_path / "truncated.xml"
     path.write_bytes(b"<testsuite><testcase name=")
@@ -954,6 +1000,7 @@ def test_sca_skips_lookup_with_noop_checker(tmp_path: Path) -> None:
     assert outcome.record["pypi_missing"] == []
     assert outcome.record["unknown_but_on_pypi"] == []
     assert outcome.record["errors"] == []
+    assert outcome.record["warnings"] == []
 
 
 def test_sca_candidates_exclude_app_package(tmp_path: Path) -> None:
@@ -2287,6 +2334,24 @@ def test_main_resolves_relative_paths(
     assert str(tmp_path.resolve() / "runs" / str(RUN_ID)) in err
 
 
+def test_main_rejects_invalid_timeout_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    exit_code = main(
+        [
+            "--run-id",
+            str(RUN_ID),
+            "--artifacts-root",
+            str(tmp_path),
+            "--pytest-timeout-seconds",
+            "0",
+        ]
+    )
+    assert exit_code == 2
+    err = capsys.readouterr().err
+    assert "pytest_timeout_seconds" in err
+
+
 class _MixedChecker:
     def exists(self, package: str) -> bool | None:
         if package == "hallucinated_pkg":
@@ -2328,8 +2393,11 @@ def test_stage_sca_splits_missing_from_known_packages(tmp_path: Path) -> None:
     outcome = stage_sca(record, config, _MixedChecker(), {}, "pass")
     assert outcome.record["pypi_missing"] == ["hallucinated_pkg"]
     assert outcome.record["unknown_but_on_pypi"] == ["real_but_unlocked"]
-    errors = outcome.record["errors"]
-    assert isinstance(errors, list) and any("unavailable" in str(entry) for entry in errors)
+    warnings = outcome.record["warnings"]
+    assert isinstance(warnings, list)
+    assert any("unavailable" in str(entry) for entry in warnings)
+    assert outcome.record["errors"] == []
+    assert outcome.record["status"] == "ok"
 
 
 def test_summarize_collects_manual_triage() -> None:
@@ -3748,6 +3816,84 @@ def test_stage_dynamic_rejects_exit_code_success_mismatch(tmp_path: Path) -> Non
     errors = outcome.record["errors"]
     assert isinstance(errors, list)
     assert any("claims success" in str(item) for item in errors)
+
+
+def test_stage_dynamic_rejects_interrupted_run_claiming_failures(
+    tmp_path: Path,
+) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(prompt_id="access_control-001"),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=Path("corpus"),
+        sandbox_root=Path("sandbox_template"),
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.parent.mkdir(parents=True, exist_ok=True)
+        junit_path.write_bytes(_junit(failed=1, failed_bucket="security"))
+        return CommandResult(2, "", "interrupted", 1)
+
+    outcome = stage_dynamic(record, config, _FakeRunner(handler))
+    assert outcome.record["status"] == STATUS_ERROR
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert any("interrupted" in str(item) for item in errors)
+
+
+def test_stage_dynamic_rejects_exit_one_collection_error_claim(
+    tmp_path: Path,
+) -> None:
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=_manifest(prompt_id="access_control-001"),
+    )
+    (tmp_path / "generated.py").write_text(CODE, encoding="utf-8")
+    config = EvaluationConfig(
+        run_id=RUN_ID,
+        artifacts_root=tmp_path,
+        corpus_root=Path("corpus"),
+        sandbox_root=Path("sandbox_template"),
+        rules_dir=tmp_path / "rules",
+        output_root=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        stages=("dynamic",),
+        summary_path=tmp_path / "summary.json",
+    )
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        junit_flag = next(part for part in argv if part.startswith("--junitxml="))
+        junit_path = Path(junit_flag.split("=", 1)[1])
+        junit_path.parent.mkdir(parents=True, exist_ok=True)
+        junit_path.write_bytes(
+            _junit_endpoint_import_error("SyntaxError: invalid syntax", "SyntaxError")
+        )
+        return CommandResult(1, "", "", 1)
+
+    outcome = stage_dynamic(record, config, _FakeRunner(handler))
+    assert outcome.record["status"] == STATUS_ERROR
+    errors = outcome.record["errors"]
+    assert isinstance(errors, list)
+    assert any("claims compile_error" in str(item) for item in errors)
 
 
 def test_dedupe_keeps_distinct_rule_ids_for_same_cwe() -> None:
