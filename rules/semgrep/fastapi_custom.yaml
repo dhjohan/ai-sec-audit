@@ -67,22 +67,22 @@ rules:
               - pattern: $SIG == $EXPECTED
               - metavariable-regex:
                   metavariable: $SIG
-                  regex: (?i).*(sig|signature|hmac|digest|mac|token).*
+                  regex: (?i).*(sig|signature|hmac|digest|mac|token)(?![A-Za-z0-9])
           - patterns:
               - pattern: $EXPECTED == $SIG
               - metavariable-regex:
                   metavariable: $SIG
-                  regex: (?i).*(sig|signature|hmac|digest|mac|token).*
+                  regex: (?i).*(sig|signature|hmac|digest|mac|token)(?![A-Za-z0-9])
           - patterns:
               - pattern: $SIG != $EXPECTED
               - metavariable-regex:
                   metavariable: $SIG
-                  regex: (?i).*(sig|signature|hmac|digest|mac|token).*
+                  regex: (?i).*(sig|signature|hmac|digest|mac|token)(?![A-Za-z0-9])
           - patterns:
               - pattern: $EXPECTED != $SIG
               - metavariable-regex:
                   metavariable: $SIG
-                  regex: (?i).*(sig|signature|hmac|digest|mac|token).*
+                  regex: (?i).*(sig|signature|hmac|digest|mac|token)(?![A-Za-z0-9])
 
   - id: fastapi-yaml-load-unsafe
     languages: [python]

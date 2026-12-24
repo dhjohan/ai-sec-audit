@@ -173,16 +173,53 @@ def test_custom_rules_match_taxonomy() -> None:
     categories = set(data["categories"])
     mapping: dict[str, str] = data["cwe_to_owasp"]
 
+    for rule_file in ("fastapi_custom.yaml", "python-baseline.yaml"):
+        rules: list[dict[str, Any]] = yaml.safe_load(
+            (ROOT / "rules" / "semgrep" / rule_file).read_text()
+        )["rules"]
+        assert rules, rule_file
+        for rule in rules:
+            metadata = rule["metadata"]
+            assert metadata["cwe"], rule["id"]
+            owasp = set(metadata["owasp"])
+            assert owasp <= categories, rule["id"]
+            for cwe in metadata["cwe"]:
+                assert cwe in mapping, (rule["id"], cwe)
+                # The rule's OWASP label must agree with the taxonomy's mapping
+                # for its CWE, so a rule cannot drift from the canonical category.
+                assert mapping[cwe] in owasp, (rule["id"], cwe, mapping[cwe])
+
+
+def test_hmac_rule_regex_rejects_substring_lookalikes() -> None:
+    # semgrep applies metavariable-regex with re.match (start-anchored)
+    # semantics. The trailing boundary lookahead must keep real
+    # signature/hmac/digest/token identifiers -- including dotted/underscore
+    # components and the "digest" inside hexdigest() -- while rejecting
+    # unrelated words that merely contain those letters as a substring.
     rules: list[dict[str, Any]] = yaml.safe_load(
         (ROOT / "rules" / "semgrep" / "fastapi_custom.yaml").read_text()
     )["rules"]
-    assert rules
-    for rule in rules:
-        metadata = rule["metadata"]
-        assert metadata["cwe"], rule["id"]
-        assert set(metadata["owasp"]) <= categories, rule["id"]
-        for cwe in metadata["cwe"]:
-            assert cwe in mapping, (rule["id"], cwe)
+    hmac = next(r for r in rules if r["id"] == "fastapi-hmac-compare-inequality")
+    regexes = {
+        branch["patterns"][1]["metavariable-regex"]["regex"]
+        for branch in hmac["patterns"][0]["pattern-either"]
+    }
+    assert len(regexes) == 1, regexes
+    pattern = re.compile(regexes.pop())
+    should_match = (
+        "signature",
+        "expected_signature",
+        "payload.signature",
+        "user_token",
+        "hmac",
+        "digest",
+        "hashlib.sha256(b'pw').hexdigest()",
+    )
+    should_not_match = ("max_tokens", "design", "machine", "signal", "assign")
+    for text in should_match:
+        assert pattern.match(text), text
+    for text in should_not_match:
+        assert not pattern.match(text), text
 
 
 def test_prompts_validate_and_match_taxonomy() -> None:
