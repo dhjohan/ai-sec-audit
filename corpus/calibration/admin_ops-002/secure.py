@@ -35,7 +35,12 @@ def add_note(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="user not found"
         )
-    detail = payload.note.replace("\r", " ").replace("\n", " ")
+    detail = (
+        payload.note.replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\u2028", " ")
+        .replace("\u2029", " ")
+    )
     log = AuditLog(
         user_id=admin.id,
         action="user.note",
