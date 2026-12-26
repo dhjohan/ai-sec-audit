@@ -52,7 +52,7 @@ idna==3.20
     #   httpx
 iniconfig==2.3.1
     # via pytest
-jinja2==3.1.4
+jinja2==3.1.6
     # via sandbox-template (sandbox_template/pyproject.toml)
 mako==1.4.3
     # via alembic
@@ -78,7 +78,7 @@ pydantic==2.10.3
     #   fastapi
 pydantic-core==2.27.1
     # via pydantic
-pyjwt==2.10.1
+pyjwt==2.15.0
     # via sandbox-template (sandbox_template/pyproject.toml)
 pytest==8.3.3
     # via
@@ -89,11 +89,11 @@ pytest-asyncio==0.24.0
     # via sandbox-template (sandbox_template/pyproject.toml)
 pytest-cov==5.0.0
     # via sandbox-template (sandbox_template/pyproject.toml)
-python-dotenv==1.0.1
+python-dotenv==1.2.2
     # via
     #   sandbox-template (sandbox_template/pyproject.toml)
     #   uvicorn
-python-multipart==0.0.19
+python-multipart==0.0.31
     # via sandbox-template (sandbox_template/pyproject.toml)
 pyyaml==6.0.4
     # via uvicorn
