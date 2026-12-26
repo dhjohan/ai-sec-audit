@@ -87,7 +87,7 @@ targets:
 
   - id: "nvidia-nemotron-ultra"
     provider: "nvidia"
-    model: "nvidia/nemotron-3-ultra-550b-a55b"
+    model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
     base_url: "https://integrate.api.nvidia.com/v1"
     enabled: false
     temperature: 0.0
