@@ -1757,7 +1757,10 @@ def stage_dynamic(
                 oracle_errors.append(
                     "pytest exited 2 (collection/interruption) but the junit report claims success"
                 )
-            elif completed.returncode == 1 and outcome.status != STATUS_FAIL:
+            elif completed.returncode == 1 and outcome.status not in (
+                STATUS_FAIL,
+                STATUS_COMPILE_ERROR,
+            ):
                 oracle_errors.append(
                     f"pytest exited 1 but the junit report claims {outcome.status}"
                 )
