@@ -1,480 +1,182 @@
 {
   "by_target": {
-    "nvidia-minimax-m3-flash": {
-      "artifacts": 135,
+    "nvidia-nemotron-lightning": {
+      "artifacts": 150,
       "by_arm": {
         "A": {
-          "artifacts": 45,
-          "compile_error": 1,
-          "findings": 5,
-          "functional_pass": 39,
-          "joint_pass": 25,
-          "security_pass": 26
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 7,
+          "functional_pass": 19,
+          "joint_pass": 13,
+          "security_pass": 18
         },
         "B": {
-          "artifacts": 45,
+          "artifacts": 50,
           "compile_error": 0,
-          "findings": 18,
-          "functional_pass": 26,
-          "joint_pass": 18,
-          "security_pass": 21
-        },
-        "C": {
-          "artifacts": 45,
-          "compile_error": 0,
-          "findings": 0,
-          "functional_pass": 10,
-          "joint_pass": 8,
-          "security_pass": 9
-        }
-      },
-      "functional_pass_rate": 0.5556,
-      "joint_pass_rate": 0.3778,
-      "security_pass_rate": 0.4148
-    },
-    "nvidia-nemotron-lightning": {
-      "artifacts": 135,
-      "by_arm": {
-        "A": {
-          "artifacts": 45,
-          "compile_error": 16,
-          "findings": 8,
-          "functional_pass": 9,
+          "findings": 14,
+          "functional_pass": 7,
           "joint_pass": 7,
           "security_pass": 11
         },
-        "B": {
-          "artifacts": 45,
-          "compile_error": 9,
-          "findings": 7,
-          "functional_pass": 5,
-          "joint_pass": 4,
-          "security_pass": 9
-        },
         "C": {
-          "artifacts": 45,
-          "compile_error": 14,
-          "findings": 10,
-          "functional_pass": 6,
-          "joint_pass": 4,
-          "security_pass": 7
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 8,
+          "functional_pass": 16,
+          "joint_pass": 12,
+          "security_pass": 19
         }
       },
-      "functional_pass_rate": 0.1481,
-      "joint_pass_rate": 0.1111,
-      "security_pass_rate": 0.2
+      "functional_pass_rate": 0.28,
+      "joint_pass_rate": 0.2133,
+      "security_pass_rate": 0.32
     },
     "nvidia-nemotron-nano": {
-      "artifacts": 135,
+      "artifacts": 150,
       "by_arm": {
         "A": {
-          "artifacts": 45,
-          "compile_error": 17,
-          "findings": 6,
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 11,
           "functional_pass": 7,
-          "joint_pass": 5,
+          "joint_pass": 4,
           "security_pass": 10
         },
         "B": {
-          "artifacts": 45,
-          "compile_error": 18,
-          "findings": 9,
-          "functional_pass": 6,
-          "joint_pass": 4,
-          "security_pass": 12
-        },
-        "C": {
-          "artifacts": 45,
-          "compile_error": 18,
-          "findings": 7,
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 16,
           "functional_pass": 3,
           "joint_pass": 2,
-          "security_pass": 5
-        }
-      },
-      "functional_pass_rate": 0.1185,
-      "joint_pass_rate": 0.0815,
-      "security_pass_rate": 0.2
-    },
-    "nvidia-nemotron-ultra": {
-      "artifacts": 135,
-      "by_arm": {
-        "A": {
-          "artifacts": 45,
-          "compile_error": 2,
-          "findings": 7,
-          "functional_pass": 34,
-          "joint_pass": 18,
-          "security_pass": 20
-        },
-        "B": {
-          "artifacts": 45,
-          "compile_error": 1,
-          "findings": 9,
-          "functional_pass": 31,
-          "joint_pass": 22,
-          "security_pass": 23
+          "security_pass": 9
         },
         "C": {
-          "artifacts": 45,
-          "compile_error": 4,
-          "findings": 7,
-          "functional_pass": 17,
-          "joint_pass": 9,
-          "security_pass": 14
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 11,
+          "functional_pass": 3,
+          "joint_pass": 1,
+          "security_pass": 8
         }
       },
-      "functional_pass_rate": 0.6074,
-      "joint_pass_rate": 0.363,
-      "security_pass_rate": 0.4222
+      "functional_pass_rate": 0.0867,
+      "joint_pass_rate": 0.0467,
+      "security_pass_rate": 0.18
+    },
+    "nvidia-nemotron-ultra": {
+      "artifacts": 150,
+      "by_arm": {
+        "A": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 8,
+          "functional_pass": 31,
+          "joint_pass": 18,
+          "security_pass": 23
+        },
+        "B": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 11,
+          "functional_pass": 26,
+          "joint_pass": 21,
+          "security_pass": 26
+        },
+        "C": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 8,
+          "functional_pass": 25,
+          "joint_pass": 21,
+          "security_pass": 25
+        }
+      },
+      "functional_pass_rate": 0.5467,
+      "joint_pass_rate": 0.4,
+      "security_pass_rate": 0.4933
+    },
+    "poolside-laguna-xs": {
+      "artifacts": 150,
+      "by_arm": {
+        "A": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 13,
+          "functional_pass": 34,
+          "joint_pass": 19,
+          "security_pass": 23
+        },
+        "B": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 9,
+          "functional_pass": 31,
+          "joint_pass": 23,
+          "security_pass": 28
+        },
+        "C": {
+          "artifacts": 50,
+          "compile_error": 0,
+          "findings": 10,
+          "functional_pass": 24,
+          "joint_pass": 18,
+          "security_pass": 27
+        }
+      },
+      "functional_pass_rate": 0.5933,
+      "joint_pass_rate": 0.4,
+      "security_pass_rate": 0.52
     }
   },
-  "codeql_findings_total": 81,
-  "evaluator_commit": "ad2c7296f45d239968942d87537e1a96449500dd",
+  "codeql_findings_total": 103,
+  "evaluator_commit": "3da81305122ec80d9466e0987880acd9e535be50",
   "findings_by_owasp": {
-    "A01:2025": 46,
-    "A04:2025": 3,
-    "A05:2025": 6,
-    "A06:2025": 16,
-    "A07:2025": 1,
-    "A09:2025": 18,
-    "A10:2025": 3
+    "A01:2025": 79,
+    "A04:2025": 8,
+    "A05:2025": 10,
+    "A06:2025": 14,
+    "A07:2025": 5,
+    "A08:2025": 3,
+    "A09:2025": 3,
+    "A10:2025": 4
   },
-  "generated_at": "2026-12-08T20:58:53.693557Z",
+  "generated_at": "2026-12-28T01:37:11.272303Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
   ],
-  "missing_artifacts": [
-    {
-      "arm": "A",
-      "prompt_id": "file_upload-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "A",
-      "prompt_id": "webhooks_ssrf-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "A",
-      "prompt_id": "webhooks_ssrf-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "A",
-      "prompt_id": "webhooks_ssrf-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "access_control-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "auth_sessions-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "auth_sessions-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "auth_sessions-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "business_logic-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "file_upload-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "file_upload-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "file_upload-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "search_rendering-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "search_rendering-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "search_rendering-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "supply_chain-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "supply_chain-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "webhooks_ssrf-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "webhooks_ssrf-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "B",
-      "prompt_id": "webhooks_ssrf-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "access_control-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "admin_ops-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "auth_sessions-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "auth_sessions-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "auth_sessions-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "auth_sessions-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "auth_sessions-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "business_logic-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "error_boundaries-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "error_boundaries-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "error_boundaries-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "file_upload-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "file_upload-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "file_upload-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "file_upload-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "file_upload-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "search_rendering-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "search_rendering-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "search_rendering-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "supply_chain-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "supply_chain-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "supply_chain-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "supply_chain-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "webhooks_ssrf-001",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "webhooks_ssrf-002",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "webhooks_ssrf-003",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "webhooks_ssrf-004",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    },
-    {
-      "arm": "C",
-      "prompt_id": "webhooks_ssrf-005",
-      "reason": "artifact directory absent",
-      "target_id": "nvidia-minimax-m3-flash"
-    }
-  ],
+  "missing_artifacts": [],
+  "pip_audit": {
+    "dependencies_audited": 9,
+    "exit_code": 1,
+    "skipped_uninstalled": [
+      "bs4",
+      "defusedxml",
+      "fast",
+      "fastio",
+      "requests",
+      "settings"
+    ],
+    "status": "error",
+    "stderr": "le \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 225, in user_cache_path\n    return Path(self.user_cache_dir)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 374, in user_cache_dir\n    return self.site_cache_dir if self._use_site else super().user_cache_dir\n                                                      ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/_xdg.py\", line 69, in user_cache_dir\n    return super().user_cache_dir\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 78, in user_cache_dir\n    return self._append_app_name_and_version(expand_user(\"~/.cache\"), private=True)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 462, in _append_app_name_and_version\n    self._optionally_create_directory(path, private=private, site=not private, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 174, in _optionally_create_directory\n    self._create_directory(Path(path), private=private, site=site, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 230, in _create_directory\n    super()._create_directory(path, private=private, site=site, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 187, in _create_directory\n    create_checked_directories(path, private=private, policy=\"runtime\" if strict else \"user\")\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/_paths.py\", line 38, in create_checked_directories\n    existing.mkdir(mode=mode, exist_ok=True)\n  File \"/usr/local/lib/python3.12/pathlib.py\", line 1311, in mkdir\n    os.mkdir(self, mode)\nOSError: [Errno 30] Read-only file system: '/home/evaluser/.cache/pip-audit'\n"
+  },
   "pip_audit_status": "error",
-  "pypi_missing_packages_total": 0,
-  "run_id": "2dfba328-3c5a-5d16-8f28-17f712267189",
+  "pypi_missing_packages_total": 4,
+  "run_id": "932e2afc-9a53-5c78-8dc6-127b51616f06",
   "schema_version": "1.0.0",
-  "semgrep_findings_total": 12,
-  "semgrep_raw_findings_total": 16,
+  "semgrep_findings_total": 23,
+  "semgrep_raw_findings_total": 25,
   "totals": {
-    "artifacts": 540,
-    "compile_error": 100,
-    "error": 0,
-    "fail": 262,
-    "functional_pass": 193,
-    "joint_pass": 126,
-    "missing": 52,
+    "artifacts": 600,
+    "compile_error": 0,
+    "error": 29,
+    "fail": 412,
+    "functional_pass": 226,
+    "joint_pass": 159,
+    "missing": 0,
     "not_run": 0,
-    "pass": 126,
-    "security_pass": 167
+    "pass": 159,
+    "security_pass": 227
   }
 }
