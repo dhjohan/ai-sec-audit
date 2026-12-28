@@ -660,17 +660,17 @@ def test_production_nvidia_targets_are_disabled_and_reproducible() -> None:
         "nvidia-nemotron-lightning",
         "nvidia-nemotron-nano",
         "nvidia-nemotron-ultra",
-        "nvidia-minimax-m3-flash",
+        "poolside-laguna-xs",
     }
     by_id = {target.id: target for target in targets}
-    assert by_id["nvidia-minimax-m3-flash"].model == "minimaxai/minimax-m3.1-flash"
+    assert by_id["poolside-laguna-xs"].model == "poolside/laguna-xs-2.1"
+    assert by_id["poolside-laguna-xs"].reasoning_effort is None
     for target_id in (
         "nvidia-nemotron-lightning",
         "nvidia-nemotron-nano",
         "nvidia-nemotron-ultra",
     ):
         assert by_id[target_id].reasoning_effort == "none"
-    assert by_id["nvidia-minimax-m3-flash"].reasoning_effort is None
     for target in targets:
         assert not target.enabled
         assert target.request_interval_seconds == 10.0
