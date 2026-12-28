@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-22. Keep this file small; link to generated sources instead of copying large tables. See `ARCHITECTURE.md` for stack/layout/schema/invariants and `IMPLEMENTATION_PLAN.md` for the phased plan and open work.
+Last updated: 2026-12-28. Keep this file small; link to generated sources instead of copying large tables. See `ARCHITECTURE.md` for stack/layout/schema/invariants and `IMPLEMENTATION_PLAN.md` for the phased plan and open work.
 
 ## Status
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-22. Keep this file small; link to generated sources instea
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
 | Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `2dfba328-3c5a-5d16-8f28-17f712267189` (four NVIDIA targets, 45-scenario corpus, evaluator commit `ad2c729`): 540 rows, 126 pass / 262 fail / 100 compile_error / 52 missing; aggregate in `results/evaluation_summary.json`, before/after vs `2fea7c4b-…` in `results/run_comparison.md` |
+| Phase 3 evaluation run | Complete | Run `932e2afc-9a53-5c78-8dc6-127b51616f06` (four NVIDIA targets, 50-scenario corpus, evaluator commit `277c090`): 600 rows, 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
 | Measurement audit remediation | Merged | Audit remediation merged via PRs #69-#72 (stacked branches, 2026-12-17); see 2026-12-17 and 2026-12-18 |
 | Phase 4 audit remediation | Merged | PR #73 (`fix/audit-phase4-m7`, merged 2026-12-22 as `540ff85`; reconciled with `origin/main` at d2c4519): oracle/fixture gaps, `make clean` evidence exclusion, dynamic-oracle hardening, L2/L3; docs PR #74 (`c777dca`); see 2026-12-20/21 |
@@ -40,8 +40,8 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Next: regenerate all four targets on the 50-scenario corpus (600 rows) and re-run `phase3-full`; then record the new aggregate and compare against `2dfba328-…` with the generated-only rates. Verified fallback model: `nvidia/nemotron-3.5-bolt-e4b` and `stepfun-ai/step-5-preview` on NVIDIA NIM.
-- Generation caveats for the current run: 52 structured minimax failures (504s, empty content, socket resets, timeouts) recorded as missing rows; one recovery pass regained one artifact and the rest were left as genuine provider outcomes.
+- Deferred: eval-image reproducibility / hash-pinned sandbox lock (unblocked by the recorded 600-row run).
+- Known flaky oracle: the `business_logic-005` concurrent-pay security test is timing-dependent (async race; passes when the race is not triggered, fails when it is), so verdicts for that scenario can vary between evaluations of the same artifacts.
 
 ## 2026-12-05
 
@@ -209,6 +209,12 @@ Gates on merged tree: ruff clean; mypy clean (52 files); harness 370 passed;
 sandbox 65 passed; full-corpus calibration 50/50 combined caught (SAST 10/50,
 DAST 50/50) at `ce9e431`. Docker eval and CodeQL gates were not re-run on this
 host (no Docker).
+
+## 2026-12-28
+
+600-row four-target regeneration and full sandboxed evaluation recorded (run `932e2afc-9a53-5c78-8dc6-127b51616f06`, commit `3da8130`, evaluator commit `277c090`): 600 rows, 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error, semgrep 23, codeql 103, pypi missing 4. Provider availability forced target changes: `nvidia-nemotron-ultra` now runs `nvidia/nemotron-3.5-super-vl-120b-a12b` (the configured 550b model returns 404 for this key) and the fourth target is `poolside/laguna-xs-2.1` (minimax 429/timeouts; qwen4-35b intermittent stalls). `results/run_comparison.md` compares against `2dfba328-…` with generated-only rates.
+
+The L4 exit-code oracle was fixed in `277c090` (pytest exit 1 with a JUnit `compile_error` verdict from an endpoint import error is accepted instead of `error`) and the run re-evaluated; all 29 formerly `error` rows are now `compile_error`. `business_logic-005` concurrent-pay test is timing-dependent (L22) and flipped 3 rows between the two evaluations.
 
 ## Invariants
 
