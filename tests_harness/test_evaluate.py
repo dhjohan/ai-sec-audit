@@ -3856,7 +3856,7 @@ def test_stage_dynamic_rejects_interrupted_run_claiming_failures(
     assert any("interrupted" in str(item) for item in errors)
 
 
-def test_stage_dynamic_rejects_exit_one_collection_error_claim(
+def test_stage_dynamic_accepts_exit_one_endpoint_import_error(
     tmp_path: Path,
 ) -> None:
     record = ArtifactRecord(
@@ -3880,20 +3880,37 @@ def test_stage_dynamic_rejects_exit_one_collection_error_claim(
         summary_path=tmp_path / "summary.json",
     )
 
+    expected = expected_junit_cases(Path("corpus"), "access_control-001")
+    cases = _expand_expected(expected)
+
     def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
         junit_flag = next(part for part in argv if part.startswith("--junitxml="))
         junit_path = Path(junit_flag.split("=", 1)[1])
         junit_path.parent.mkdir(parents=True, exist_ok=True)
-        junit_path.write_bytes(
-            _junit_endpoint_import_error("SyntaxError: invalid syntax", "SyntaxError")
-        )
+        suite = Element("testsuite", name="corpus", tests=str(len(cases)))
+        for classname, name in cases:
+            case = SubElement(suite, "testcase", name=name)
+            case.set("classname", classname)
+            case.set("file", f"{classname.rsplit('.', 1)[-1]}.py")
+            error = SubElement(
+                case,
+                "error",
+                message="ModuleNotFoundError: No module named 'fast'",
+                type="ModuleNotFoundError",
+            )
+            error.text = (
+                "Traceback (most recent call last):\n"
+                '  File "sandbox_template/app/generated_endpoint.py", line 3\n'
+                "ModuleNotFoundError: No module named 'fast'\n"
+            )
+        junit_path.write_bytes(tostring(suite))
         return CommandResult(1, "", "", 1)
 
     outcome = stage_dynamic(record, config, _FakeRunner(handler))
-    assert outcome.record["status"] == STATUS_ERROR
+    assert outcome.record["status"] == STATUS_COMPILE_ERROR
     errors = outcome.record["errors"]
     assert isinstance(errors, list)
-    assert any("claims compile_error" in str(item) for item in errors)
+    assert not any("exited 1" in str(item) for item in errors)
 
 
 def test_dedupe_keeps_distinct_rule_ids_for_same_cwe() -> None:
