@@ -1,8 +1,8 @@
 # Implementation Plan
 
 Phased delivery plan for `ai-sec-audit`, reconstructed from the merged PR
-history and current workflow state. Status reflects `main` at `540ff85`
-(2026-12-22); in-flight work is called out under "Open". Detailed run history
+history and current workflow state. Status reflects `main` at 2026-12-28;
+in-flight work is called out under "Open". Detailed run history
 lives in `WORKFLOW_STATE.md`; see `ARCHITECTURE.md` for the steady-state
 design and `METHODOLOGY.md` for measurement methodology.
 
@@ -74,16 +74,17 @@ design and `METHODOLOGY.md` for measurement methodology.
 - Verified: ruff/mypy clean, 370 harness + 65 sandbox tests, full-corpus
   calibration 50/50 (SAST 10/50, DAST 50/50). CI green on the merged branch:
   Docker eval gate (`make test`), Phase 3 offline smoke (`make eval-smoke`),
-  and offline CodeQL (`make codeql-offline`) all pass. Full `make eval`
-  (600-row regeneration) stays open (see Open work).
+  and offline CodeQL (`make codeql-offline`) all pass. The 600-row regeneration
+  is recorded in Phase 6.
+
+## Phase 6 — 600-row evaluation — DONE (2026-12-28)
+
+- Four-target 50-scenario regeneration (run `932e2afc-9a53-5c78-8dc6-127b51616f06`, 600 artifacts) evaluated via `phase3-full`: 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md`.
+- Target swaps for provider availability: `nvidia-nemotron-ultra` runs `nemotron-3.5-super-vl-120b-a12b`; fourth target is `poolside/laguna-xs-2.1`. Follow-up evaluator fix `277c090` accepts `compile_error` on pytest exit 1; the `business_logic-005` concurrency test is timing-flaky (L22).
 
 ## Open work
 
-1. Regenerate all four targets on the 50-scenario corpus (600 rows), run full
-   `make eval` / `phase3-full` before release; record the aggregate and compare
-   against `2dfba328-…` with generated-only rates.
-2. Deferred: eval-image reproducibility / hash-pinned sandbox lock (blocked on
-   the 600-row run being recorded).
+1. Deferred: eval-image reproducibility / hash-pinned sandbox lock. The 600-row run is recorded; changing the lock/requirements changes the run id, so start a new run after it.
 
 ## Standing risks
 

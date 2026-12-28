@@ -13,7 +13,7 @@
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 3,
           "findings": 14,
           "functional_pass": 7,
           "joint_pass": 7,
@@ -37,7 +37,7 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 3,
           "findings": 11,
           "functional_pass": 7,
           "joint_pass": 4,
@@ -45,7 +45,7 @@
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 2,
           "findings": 16,
           "functional_pass": 3,
           "joint_pass": 2,
@@ -53,7 +53,7 @@
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 4,
           "findings": 11,
           "functional_pass": 3,
           "joint_pass": 1,
@@ -69,7 +69,7 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 4,
           "findings": 8,
           "functional_pass": 31,
           "joint_pass": 18,
@@ -77,15 +77,15 @@
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 2,
           "findings": 11,
           "functional_pass": 26,
-          "joint_pass": 21,
-          "security_pass": 26
+          "joint_pass": 20,
+          "security_pass": 25
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 4,
           "findings": 8,
           "functional_pass": 25,
           "joint_pass": 21,
@@ -93,23 +93,23 @@
         }
       },
       "functional_pass_rate": 0.5467,
-      "joint_pass_rate": 0.4,
-      "security_pass_rate": 0.4933
+      "joint_pass_rate": 0.3933,
+      "security_pass_rate": 0.4867
     },
     "poolside-laguna-xs": {
       "artifacts": 150,
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 2,
           "findings": 13,
           "functional_pass": 34,
-          "joint_pass": 19,
-          "security_pass": 23
+          "joint_pass": 18,
+          "security_pass": 22
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 1,
           "findings": 9,
           "functional_pass": 31,
           "joint_pass": 23,
@@ -117,20 +117,20 @@
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 4,
           "findings": 10,
           "functional_pass": 24,
-          "joint_pass": 18,
-          "security_pass": 27
+          "joint_pass": 17,
+          "security_pass": 26
         }
       },
       "functional_pass_rate": 0.5933,
-      "joint_pass_rate": 0.4,
-      "security_pass_rate": 0.52
+      "joint_pass_rate": 0.3867,
+      "security_pass_rate": 0.5067
     }
   },
   "codeql_findings_total": 103,
-  "evaluator_commit": "3da81305122ec80d9466e0987880acd9e535be50",
+  "evaluator_commit": "277c0905dad0891a9b5c81e4b683b8fd1d947152",
   "findings_by_owasp": {
     "A01:2025": 79,
     "A04:2025": 8,
@@ -141,7 +141,7 @@
     "A09:2025": 3,
     "A10:2025": 4
   },
-  "generated_at": "2026-12-28T01:37:11.272303Z",
+  "generated_at": "2026-12-28T07:17:31.353124Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
@@ -169,14 +169,14 @@
   "semgrep_raw_findings_total": 25,
   "totals": {
     "artifacts": 600,
-    "compile_error": 0,
-    "error": 29,
-    "fail": 412,
+    "compile_error": 29,
+    "error": 0,
+    "fail": 415,
     "functional_pass": 226,
-    "joint_pass": 159,
+    "joint_pass": 156,
     "missing": 0,
     "not_run": 0,
-    "pass": 159,
-    "security_pass": 227
+    "pass": 156,
+    "security_pass": 224
   }
 }
