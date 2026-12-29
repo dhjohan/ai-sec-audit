@@ -20,7 +20,7 @@ def _expected_pairs() -> list[dict[str, str]]:
         if not line or line.startswith("#") or "==" not in line:
             continue
         name, version = line.split("==", 1)
-        entries.append({"name": name.strip(), "version": version.strip()})
+        entries.append({"name": name.strip(), "version": version.strip().removesuffix("\\").strip()})
     return entries
 
 
