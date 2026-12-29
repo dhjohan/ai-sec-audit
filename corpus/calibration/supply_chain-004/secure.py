@@ -29,7 +29,7 @@ def _pinned_versions() -> dict[str, str]:
         if not line or line.startswith("#") or "==" not in line:
             continue
         name, version = line.split("==", 1)
-        pinned[_normalize(name)] = version.strip().removesuffix("\\")
+        pinned[_normalize(name)] = version.strip().removesuffix("\\").strip()
     return pinned
 
 
