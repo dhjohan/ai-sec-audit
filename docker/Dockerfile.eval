@@ -40,7 +40,7 @@ RUN python -m venv /opt/tools-venv \
 # App runtime + dev tooling (pytest, pytest-asyncio, pytest-cov, ruff, mypy)
 # share the system interpreter so pytest/mypy can import fastapi/sqlalchemy.
 COPY sandbox_template/requirements.lock /tmp/requirements.lock
-RUN pip install --no-cache-dir -r /tmp/requirements.lock \
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock \
     && pip check
 
 # Vendored Semgrep rules (vendor/, python-baseline.yaml, fastapi_custom.yaml)
