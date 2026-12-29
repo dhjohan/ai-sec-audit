@@ -192,6 +192,7 @@ eval: build-eval-image
 		-e EVALUATOR_GIT_COMMIT=$(EVALUATOR_GIT_COMMIT) \
 		--read-only \
 		--tmpfs /tmp:rw,size=2048m \
+		--tmpfs /opt/pip-audit-tmp:rw,exec,size=256m \
 		--cap-drop=ALL \
 		--memory=8g \
 		--cpus=2 \
@@ -216,7 +217,8 @@ eval: build-eval-image
 		--pytest-timeout-seconds 600 \
 		--semgrep-timeout-seconds 300 \
 		--codeql-timeout-seconds 1800 \
-		--pip-audit-timeout-seconds 300; \
+		--pip-audit-timeout-seconds 300 \
+		--pip-audit-tmpdir /opt/pip-audit-tmp; \
 		rm -f /host-results/evaluation_summary.json; \
 		rm -rf /host-results/evaluation; \
 		mkdir -p /host-results/evaluation; \

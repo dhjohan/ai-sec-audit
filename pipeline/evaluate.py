@@ -255,6 +255,7 @@ class EvaluationConfig(BaseModel):
     semgrep_timeout_seconds: int = Field(default=300, ge=1)
     codeql_timeout_seconds: int = Field(default=1800, ge=1)
     pip_audit_timeout_seconds: int = Field(default=300, ge=1)
+    pip_audit_tmpdir: Path | None = None
     check_pypi: bool = True
 
 
@@ -1976,12 +1977,17 @@ def run_pip_audit(
     }
     if not audited:
         return findings, STATUS_PASS, audit_summary
+    child_env: dict[str, str] = {"XDG_CACHE_HOME": str(cache_dir)}
+    if config.pip_audit_tmpdir is not None:
+        tmpdir = config.pip_audit_tmpdir
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        child_env["TMPDIR"] = str(tmpdir)
     try:
         completed = runner(
             pip_audit_command(config, requirements_path, output_path),
             cwd=repo_cwd(config),
             timeout_seconds=config.pip_audit_timeout_seconds,
-            env={"XDG_CACHE_HOME": str(cache_dir)},
+            env=child_env,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         audit_summary = {
@@ -2543,6 +2549,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--semgrep-timeout-seconds", type=int, default=300)
     parser.add_argument("--codeql-timeout-seconds", type=int, default=1800)
     parser.add_argument("--pip-audit-timeout-seconds", type=int, default=300)
+    parser.add_argument(
+        "--pip-audit-tmpdir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional TMPDIR for the pip-audit subprocess; use a writable, "
+            "executable directory when the default temp filesystem is noexec"
+        ),
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -2560,6 +2575,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             semgrep_timeout_seconds=args.semgrep_timeout_seconds,
             codeql_timeout_seconds=args.codeql_timeout_seconds,
             pip_audit_timeout_seconds=args.pip_audit_timeout_seconds,
+            pip_audit_tmpdir=(
+                args.pip_audit_tmpdir.resolve() if args.pip_audit_tmpdir else None
+            ),
             check_pypi=not args.no_pypi,
         )
     except ValidationError as error:
