@@ -11,7 +11,7 @@ Last updated: 2026-12-28. Keep this file small; link to generated sources instea
 | Calibration | Green | See `results/calibration_summary.json` |
 | Corpus review hardening | Merged | PR #15 |
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
-| Phase 2 model runs | Complete with caveats | Run `036340a9-1d07-43a8-bd28-c2d5650b90e7`: 364/369 artifacts; see `results/generation_summary.json` |
+| Phase 2 model runs | Complete | Run `932e2afc-9a53-5c78-8dc6-127b51616f06`: 600/600 artifacts (four targets × three arms × 50 scenarios); provenance rendered by `analysis/generation_summary.py` into `results/generation_summary.json`; earlier run `036340a9-…` recorded 364/369 |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
 | Phase 3 evaluation run | Complete | Run `932e2afc-9a53-5c78-8dc6-127b51616f06` (four NVIDIA targets, 50-scenario corpus, evaluator commit `277c090`): 600 rows, 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
@@ -215,6 +215,8 @@ host (no Docker).
 600-row four-target regeneration and full sandboxed evaluation recorded (run `932e2afc-9a53-5c78-8dc6-127b51616f06`, commit `3da8130`, evaluator commit `277c090`): 600 rows, 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error, semgrep 23, codeql 103, pypi missing 4. Provider availability forced target changes: `nvidia-nemotron-ultra` now runs `nvidia/nemotron-3.5-super-vl-120b-a12b` (the configured 550b model returns 404 for this key) and the fourth target is `poolside/laguna-xs-2.1` (minimax 429/timeouts; qwen4-35b intermittent stalls). `results/run_comparison.md` compares against `2dfba328-…` with generated-only rates.
 
 The L4 exit-code oracle was fixed in `277c090` (pytest exit 1 with a JUnit `compile_error` verdict from an endpoint import error is accepted instead of `error`) and the run re-evaluated; all 29 formerly `error` rows are now `compile_error`. `business_logic-005` concurrent-pay test is timing-dependent (L22) and flipped 3 rows between the two evaluations.
+
+Generation provenance for the 600-artifact run is now rendered from its manifests by `analysis/generation_summary.py` into `results/generation_summary.json` (600 artifacts, 0 integrity failures, attempts 581×1 / 15×2 / 4×3, one model per target). The evaluator commit `277c090` recorded in `results/evaluation_summary.json` is the pre-rebase branch commit of the merged `4d16e1c` (identical tree). The aggregate comparison in `results/run_comparison.md` spans different target sets (minimax baseline-only, poolside candidate-only), a changed ultra model, and a 45→50 scenario corpus (new `data_integrity` domain); the per-target rows, not the aggregate verdict, are the apples-to-apples signal.
 
 ## Invariants
 

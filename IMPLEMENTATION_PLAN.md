@@ -36,6 +36,9 @@ design and `METHODOLOGY.md` for measurement methodology.
 - Four NVIDIA NIM targets evaluated (minimax-m3-flash, nemotron-3-nano,
   nemotron-3-ultra, nemotron-3-lightning); run `2dfba328-…`: 540 rows
   (126 pass / 262 fail / 100 compile_error / 52 missing).
+- Provenance for the 600-artifact run `932e2afc-…` (manifest-derived counts,
+  attempts, models, integrity) is rendered by `analysis/generation_summary.py`
+  into `results/generation_summary.json`.
 
 ## Phase 3 — Evaluation — DONE (harness), ongoing (runs)
 
