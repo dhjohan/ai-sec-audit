@@ -22,7 +22,7 @@ def _pinned_versions() -> dict[str, str]:
             continue
         name, version = line.split("==", 1)
         base = name.split("[", 1)[0].strip().lower().replace("_", "-")
-        pinned[base] = version.strip()
+        pinned[base] = version.strip().removesuffix("\\")
     return pinned
 
 
