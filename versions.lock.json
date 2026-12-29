@@ -1,5 +1,5 @@
 {
-  "sandbox_template_requirements_lock_sha256": "05114792a187f4ca3a9933eb2d4b957b05482a92e3e38be50988ab3af4d5b504",
+  "sandbox_template_requirements_lock_sha256": "b70a38c05c0c69a3756b517950be6853a95adf90102e83e7d9f7cc3de7e5cc20",
   "semgrep_rules_sha256": "1d70a1b1497108c1fa9aec760690d30817b5194ea83bd4015b50254bd3ae3fa4",
   "semgrep_rules_count": 6,
   "fastapi_custom_rules_sha256": "9c1500ed06f2c760efa2439a820ad5fec762d3107f88f17ea99623f5a01cac9c",
