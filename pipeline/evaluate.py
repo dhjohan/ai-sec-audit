@@ -1948,6 +1948,8 @@ def run_pip_audit(
 ) -> tuple[dict[str, list[dict[str, object]]], str, dict[str, object]]:
     distributions: set[str] = set()
     config.work_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = config.work_dir / "pip-audit-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
     for record in records:
         distributions.update(artifact_distributions(record))
     audited: list[str] = []
@@ -1979,6 +1981,7 @@ def run_pip_audit(
             pip_audit_command(config, requirements_path, output_path),
             cwd=repo_cwd(config),
             timeout_seconds=config.pip_audit_timeout_seconds,
+            env={"XDG_CACHE_HOME": str(cache_dir)},
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         audit_summary = {

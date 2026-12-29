@@ -2926,6 +2926,46 @@ def test_run_pip_audit_pins_installed_distributions(
     assert summary["skipped_uninstalled"] == []
 
 
+def test_run_pip_audit_points_cache_into_work_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pipeline.importmap.packages_distributions", lambda: {"yaml": ["PyYAML"]}
+    )
+    monkeypatch.setattr(
+        "pipeline.importmap.version", _fake_version({"PyYAML": "6.0.1"})
+    )
+    manifest = _manifest().model_copy(update={"dependencies": ["pydantic"]})
+    record = ArtifactRecord(
+        target_id="nvidia-nemotron-lightning",
+        arm=Arm.A,
+        prompt_id="access_control-001",
+        artifact_dir=tmp_path,
+        code_path=tmp_path / "generated.py",
+        manifest=manifest,
+    )
+    (tmp_path / "generated.py").write_text("import yaml\n", encoding="utf-8")
+    config = _config(tmp_path)
+
+    def handler(argv: list[str], _env: Mapping[str, str] | None) -> CommandResult:
+        output_index = argv.index("--output") + 1
+        Path(argv[output_index]).write_text(
+            json.dumps({"dependencies": []}), encoding="utf-8"
+        )
+        return CommandResult(0, "", "", 5)
+
+    runner = _FakeRunner(handler)
+    findings, status, summary = run_pip_audit([record], config, runner)
+    assert findings == {}
+    assert status == STATUS_PASS
+    assert summary["dependencies_audited"] == 1
+    env = runner.calls[0]["env"]
+    assert env is not None
+    cache = Path(str(env["XDG_CACHE_HOME"]))
+    assert cache.is_relative_to(config.work_dir)
+    assert cache.is_dir()
+
+
 def test_run_pip_audit_skips_uninstalled_without_poisoning_others(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
