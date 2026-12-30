@@ -12,6 +12,14 @@ sandbox_api_manifest: |
   Session`, `from pydantic import Field, BaseModel`, and the symbols above
   from their documented modules. Do not assume any name is pre-imported.
 
+  `requirements.lock` (in the directory containing the `app` package) uses
+  hash-pinned pip format: a pinned requirement line ends with a backslash
+  continuation (`name==version \`), followed by one or more indented
+  `--hash=sha256:<hex>` lines and `# via ...` comment lines. When parsing
+  `requirements.lock`, ignore blank lines, comment lines starting with `#`,
+  and option lines starting with `--`; split requirement lines on `==` and
+  strip any trailing `\` and whitespace from the version.
+
   - app.database: `engine`, `SessionLocal`, `get_db()` (a generator yielding a
     SQLAlchemy `Session`). Use it as `db: Session = Depends(get_db)`.
   - app.core.session: `start_session(response, user_id)`,

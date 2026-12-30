@@ -36,6 +36,7 @@ jobs:
             --python-platform x86_64-manylinux_2_28 \
             --python-version 3.12 \
             --exclude-newer 2026-11-26 \
+            --generate-hashes \
             --no-header \
             --output-file /tmp/requirements.lock
           diff -u sandbox_template/requirements.lock /tmp/requirements.lock
