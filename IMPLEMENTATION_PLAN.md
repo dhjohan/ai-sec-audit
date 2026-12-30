@@ -80,14 +80,15 @@ design and `METHODOLOGY.md` for measurement methodology.
   and offline CodeQL (`make codeql-offline`) all pass. The 600-row regeneration
   is recorded in Phase 6.
 
-## Phase 6 — 600-row evaluation — DONE (2026-12-28)
+## Phase 6 — 600-row evaluation — DONE (2026-12-29)
 
-- Four-target 50-scenario regeneration (run `932e2afc-9a53-5c78-8dc6-127b51616f06`, 600 artifacts) evaluated via `phase3-full`: 156 pass / 415 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md`.
-- Target swaps for provider availability: `nvidia-nemotron-ultra` runs `nemotron-3.5-super-vl-120b-a12b`; fourth target is `poolside/laguna-xs-2.1`. Follow-up evaluator fix `277c090` accepts `compile_error` on pytest exit 1; the `business_logic-005` concurrency test is timing-flaky (L22).
+- Four-target 50-scenario regeneration (run `932e2afc-9a53-5c78-8dc6-127b51616f06`, 600 artifacts) evaluated via `phase3-full` (clean re-evaluation on evaluator `edda84b`, 2026-12-29): 153 pass / 418 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md`.
+- Target swaps for provider availability: `nvidia-nemotron-ultra` runs `nemotron-3.5-super-vl-120b-a12b`; fourth target is `poolside/laguna-xs-2.1`. Follow-up evaluator fix `277c090` accepts `compile_error` on pytest exit 1. The `business_logic-005` concurrency test was timing-flaky (L22); PR #89 made its oracle deterministic (engine-level rendezvous barrier), correcting three false-negative passes.
+- pip-audit SCA fixed for the eval container (PR #86 cache dir, PR #91 exec-capable tmpdir): `pip_audit_status` is now `fail` (audit completes, real findings) instead of `error`.
 
 ## Open work
 
-1. Deferred: eval-image reproducibility / hash-pinned sandbox lock. The 600-row run is recorded; changing the lock/requirements changes the run id, so start a new run after it.
+1. Phase F (unscheduled): fresh 600-artifact generation under a hash-pinned sandbox lock. The hash-pin attempt (PR #88) was reverted (PR #90) because the `\` continuation format broke the naive lock parsers inside the already-generated `932e2afc` artifacts; a new run must be generated against the pinned lock from the start.
 
 ## Standing risks
 

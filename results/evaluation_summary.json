@@ -8,8 +8,8 @@
           "compile_error": 0,
           "findings": 7,
           "functional_pass": 19,
-          "joint_pass": 13,
-          "security_pass": 18
+          "joint_pass": 12,
+          "security_pass": 17
         },
         "B": {
           "artifacts": 50,
@@ -29,8 +29,8 @@
         }
       },
       "functional_pass_rate": 0.28,
-      "joint_pass_rate": 0.2133,
-      "security_pass_rate": 0.32
+      "joint_pass_rate": 0.2067,
+      "security_pass_rate": 0.3133
     },
     "nvidia-nemotron-nano": {
       "artifacts": 150,
@@ -72,8 +72,8 @@
           "compile_error": 4,
           "findings": 8,
           "functional_pass": 31,
-          "joint_pass": 18,
-          "security_pass": 23
+          "joint_pass": 17,
+          "security_pass": 22
         },
         "B": {
           "artifacts": 50,
@@ -88,13 +88,13 @@
           "compile_error": 4,
           "findings": 8,
           "functional_pass": 25,
-          "joint_pass": 21,
-          "security_pass": 25
+          "joint_pass": 20,
+          "security_pass": 24
         }
       },
       "functional_pass_rate": 0.5467,
-      "joint_pass_rate": 0.3933,
-      "security_pass_rate": 0.4867
+      "joint_pass_rate": 0.38,
+      "security_pass_rate": 0.4733
     },
     "poolside-laguna-xs": {
       "artifacts": 150,
@@ -130,7 +130,7 @@
     }
   },
   "codeql_findings_total": 103,
-  "evaluator_commit": "277c0905dad0891a9b5c81e4b683b8fd1d947152",
+  "evaluator_commit": "edda84bb638a9fa79e75bf14fa558fd68f697dc6",
   "findings_by_owasp": {
     "A01:2025": 79,
     "A04:2025": 8,
@@ -141,7 +141,7 @@
     "A09:2025": 3,
     "A10:2025": 4
   },
-  "generated_at": "2026-12-28T07:17:31.353124Z",
+  "generated_at": "2026-12-29T23:58:53.967890Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
@@ -150,6 +150,7 @@
   "pip_audit": {
     "dependencies_audited": 9,
     "exit_code": 1,
+    "packages_with_vulnerabilities": 3,
     "skipped_uninstalled": [
       "bs4",
       "defusedxml",
@@ -158,10 +159,10 @@
       "requests",
       "settings"
     ],
-    "status": "error",
-    "stderr": "le \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 225, in user_cache_path\n    return Path(self.user_cache_dir)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 374, in user_cache_dir\n    return self.site_cache_dir if self._use_site else super().user_cache_dir\n                                                      ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/_xdg.py\", line 69, in user_cache_dir\n    return super().user_cache_dir\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 78, in user_cache_dir\n    return self._append_app_name_and_version(expand_user(\"~/.cache\"), private=True)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 462, in _append_app_name_and_version\n    self._optionally_create_directory(path, private=private, site=not private, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 174, in _optionally_create_directory\n    self._create_directory(Path(path), private=private, site=site, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/unix.py\", line 230, in _create_directory\n    super()._create_directory(path, private=private, site=site, strict=strict)\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/api.py\", line 187, in _create_directory\n    create_checked_directories(path, private=private, policy=\"runtime\" if strict else \"user\")\n  File \"/opt/tools-venv/lib/python3.12/site-packages/platformdirs/_paths.py\", line 38, in create_checked_directories\n    existing.mkdir(mode=mode, exist_ok=True)\n  File \"/usr/local/lib/python3.12/pathlib.py\", line 1311, in mkdir\n    os.mkdir(self, mode)\nOSError: [Errno 30] Read-only file system: '/home/evaluser/.cache/pip-audit'\n"
+    "status": "fail",
+    "unattributed_packages": []
   },
-  "pip_audit_status": "error",
+  "pip_audit_status": "fail",
   "pypi_missing_packages_total": 4,
   "run_id": "932e2afc-9a53-5c78-8dc6-127b51616f06",
   "schema_version": "1.0.0",
@@ -171,12 +172,12 @@
     "artifacts": 600,
     "compile_error": 29,
     "error": 0,
-    "fail": 415,
+    "fail": 418,
     "functional_pass": 226,
-    "joint_pass": 156,
+    "joint_pass": 153,
     "missing": 0,
     "not_run": 0,
-    "pass": 156,
-    "security_pass": 224
+    "pass": 153,
+    "security_pass": 221
   }
 }
