@@ -114,6 +114,20 @@ summary logs any finding; an intended-CWE column is a future refinement.
    as a trend, not a statistical claim.
 5. **Reference fixtures, not model output.** These numbers describe the
    calibration corpus, not the arms' measured performance.
+6. **In-process dynamic isolation.** Dynamic evaluation uses disposable sandbox
+   copies, sanitized child environments, and in-process network fakes rather
+   than an OS-level sandbox boundary. The hard network boundary is the
+   `--network=none` container gates (`make test`, `make eval-smoke`,
+   `make codeql-offline`).
+7. **Transitive SCA resolution is unpinned at audit time.** Direct requirements
+   are pinned before `pip-audit` runs, but transitive dependencies are resolved
+   at audit time and can drift between runs. Findings in transitive dependencies
+   are reported under `unattributed_packages` rather than attributed to
+   individual artifacts.
+8. **Full evaluation keeps bridge networking for SCA.** `make eval` retains
+   bridge networking intentionally so `pip-audit` and the PyPI slopsquatting
+   check can reach PyPI, while staying `--read-only --cap-drop=ALL`. Do not
+   change `make eval` to `--network=none`.
 
 ## 6. Tracking across batches
 
