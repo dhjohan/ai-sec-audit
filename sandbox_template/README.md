@@ -26,10 +26,14 @@ detection).
 ```bash
 python -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.lock
+pip install --require-hashes -r requirements.lock
 uvicorn app.main:app --reload
 pytest
 ```
+
+`requirements.lock` is a hash-pinned, fully resolved lockfile compiled for
+Linux `x86_64-manylinux_2_28` / Python 3.12; install it with
+`--require-hashes` so every package is verified against its recorded digest.
 
 The app fails closed without a `SECRET_KEY`: copy `.env.example` to `.env`
 and set a unique value (or export `SECRET_KEY`) before running the app or

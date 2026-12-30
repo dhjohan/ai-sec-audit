@@ -36,7 +36,7 @@ from secure code before any model output is scored.
 
 Source of truth for pins: `versions.lock.json` (tool versions),
 `docker/Dockerfile.eval` (eval image), `sandbox_template/requirements.lock`
-(sandbox runtime, version-pinned transitive closure), and `pyproject.toml`
+(sandbox runtime, hash-pinned transitive closure), and `pyproject.toml`
 (harness package). If any of these disagree, the lock files win for the
 sandbox/eval image and `versions.lock.json` for tool identities.
 
@@ -49,12 +49,12 @@ sandbox/eval image and `versions.lock.json` for tool identities.
 | ORM | SQLAlchemy | 2.0.36 |
 | Migrations | Alembic | 1.14.0 |
 | Validation | Pydantic | 2.10.3 (core 2.27.1) |
-| Templating | Jinja2 | 3.1.4 |
-| Auth | PyJWT | 2.10.1 |
+| Templating | Jinja2 | 3.1.6 |
+| Auth | PyJWT | 2.15.0 |
 | Auth | pwdlib (argon2) | 0.2.1 |
 | HTTP client | httpx | 0.28.1 |
-| Config | python-dotenv | 1.0.1 |
-| Uploads | python-multipart | 0.0.19 |
+| Config | python-dotenv | 1.2.2 |
+| Uploads | python-multipart | 0.0.31 |
 | Tests | pytest | 8.3.3 |
 | Tests | pytest-asyncio | 0.24.0 |
 | Tests | pytest-cov | 5.0.0 |
