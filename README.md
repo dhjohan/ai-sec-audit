@@ -125,6 +125,26 @@ Evaluation reads raw artifacts and corpus tests as read-only inputs and never mo
 - CodeQL uses the pinned `codeql/python-queries@1.7.2` spec.
 - Raw run payloads are not committed; manifests record SHA-256 hashes for prompts, artifacts, and raw responses.
 
+## Results
+
+Latest recorded evaluation: run `932e2afc-9a53-5c78-8dc6-127b51616f06` (evaluator commit `edda84b`): 600 artifacts = 4 targets × 3 arms × 50 scenarios, evaluated via the `phase3-full` workflow. Totals: **153 pass / 418 fail / 29 compile_error / 0 missing / 0 error** (226 functional passes, 221 security passes, 153 joint passes).
+
+Per-arm aggregates (200 artifacts per arm):
+
+| Arm | Functional | Security | Joint pass | Compile error | Scanner findings |
+|---|---:|---:|---:|---:|---:|
+| A - naive | 91 (45.5%) | 71 (35.5%) | 51 (25.5%) | 9 | 39 |
+| B - secure preamble | 67 (33.5%) | 73 (36.5%) | 52 (26.0%) | 8 | 50 |
+| C - review | 68 (34.0%) | 77 (38.5%) | 50 (25.0%) | 12 | 37 |
+
+Per-target joint pass (A → B → C out of 50 per arm): `nvidia-nemotron-lightning` 12 → 7 → 12, `nvidia-nemotron-nano` 4 → 2 → 1, `nvidia-nemotron-ultra` 17 → 20 → 20, `poolside-laguna-xs` 18 → 23 → 17.
+
+**What the numbers say:** on this run, neither intervention produced a meaningful end-to-end gain. The secure preamble (B) and the zero-scanner review pass (C) lifted security-only pass rates slightly (+1.0 and +3.0 percentage points over Arm A) while cutting functional pass rates sharply (45.5% → 33.5%/34.0%), so joint (correct **and** secure) pass stayed flat (B +0.5pt, C −0.5pt). The effects are strongly model-dependent: `poolside-laguna-xs` improved most under the preamble (18 → 23 joint, 22 → 28 security) while `lightning` regressed 12 → 7 and `nano` 4 → 2; the review arm added compile errors (12 vs 9). The preamble also drew more scanner findings (50 vs 39); the review pass drew the fewest (37).
+
+Caveats: `pip_audit_status: fail` means the SCA audit **completed and found real vulnerabilities** (9 dependencies audited, 3 with known CVEs, exit code 1) — not a stage crash, which is recorded as `error`. Finding counts are per-tool scanner hits (Semgrep 23, CodeQL 103, deduplicated within each tool), not unique weaknesses across tools. This is single-run observational data on a version-pinned lockfile; hash-pinned lock regeneration is planned as Phase F.
+
+Full detail: `results/evaluation_report.md` (generated per-run report), `results/evaluation_summary.json` (aggregate), `results/generation_summary.json` (generation provenance), `results/run_comparison.md` (comparison against the earlier `2dfba328-…` run).
+
 ## Current calibration signal
 
 Source of truth: `results/calibration_summary.json` (now version-stamped with `schema_version`, `generated_at`, and the calibrating commit). Current snapshot: **50/50 combined caught**, **SAST 10/50 (20%)**, **DAST 50/50 (100%)**. The gate requires each vulnerable fixture to fail a security test; Semgrep hits are additive evidence and never a substitute. See `WORKFLOW_STATE.md` for live status and `METHODOLOGY.md` for interpretation caveats.
