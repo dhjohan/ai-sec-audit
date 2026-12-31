@@ -5,179 +5,178 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 0,
+          "compile_error": 3,
           "findings": 7,
-          "functional_pass": 19,
-          "joint_pass": 12,
-          "security_pass": 17
+          "functional_pass": 15,
+          "joint_pass": 11,
+          "security_pass": 15
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 3,
-          "findings": 14,
-          "functional_pass": 7,
+          "compile_error": 5,
+          "findings": 12,
+          "functional_pass": 9,
           "joint_pass": 7,
-          "security_pass": 11
+          "security_pass": 9
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 0,
-          "findings": 8,
-          "functional_pass": 16,
-          "joint_pass": 12,
-          "security_pass": 19
+          "compile_error": 3,
+          "findings": 7,
+          "functional_pass": 9,
+          "joint_pass": 7,
+          "security_pass": 13
         }
       },
-      "functional_pass_rate": 0.28,
-      "joint_pass_rate": 0.2067,
-      "security_pass_rate": 0.3133
+      "functional_pass_rate": 0.22,
+      "joint_pass_rate": 0.1667,
+      "security_pass_rate": 0.2467
     },
     "nvidia-nemotron-nano": {
       "artifacts": 150,
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 3,
-          "findings": 11,
-          "functional_pass": 7,
-          "joint_pass": 4,
-          "security_pass": 10
+          "compile_error": 9,
+          "findings": 7,
+          "functional_pass": 11,
+          "joint_pass": 7,
+          "security_pass": 13
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 2,
-          "findings": 16,
-          "functional_pass": 3,
+          "compile_error": 3,
+          "findings": 7,
+          "functional_pass": 6,
           "joint_pass": 2,
-          "security_pass": 9
+          "security_pass": 7
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 4,
-          "findings": 11,
-          "functional_pass": 3,
-          "joint_pass": 1,
-          "security_pass": 8
+          "compile_error": 8,
+          "findings": 7,
+          "functional_pass": 5,
+          "joint_pass": 2,
+          "security_pass": 13
         }
       },
-      "functional_pass_rate": 0.0867,
-      "joint_pass_rate": 0.0467,
-      "security_pass_rate": 0.18
+      "functional_pass_rate": 0.1467,
+      "joint_pass_rate": 0.0733,
+      "security_pass_rate": 0.22
     },
     "nvidia-nemotron-ultra": {
       "artifacts": 150,
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 4,
-          "findings": 8,
-          "functional_pass": 31,
-          "joint_pass": 17,
-          "security_pass": 22
+          "compile_error": 3,
+          "findings": 10,
+          "functional_pass": 34,
+          "joint_pass": 22,
+          "security_pass": 23
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 2,
-          "findings": 11,
-          "functional_pass": 26,
-          "joint_pass": 20,
-          "security_pass": 25
+          "compile_error": 1,
+          "findings": 13,
+          "functional_pass": 28,
+          "joint_pass": 19,
+          "security_pass": 23
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 4,
-          "findings": 8,
-          "functional_pass": 25,
-          "joint_pass": 20,
-          "security_pass": 24
+          "compile_error": 7,
+          "findings": 9,
+          "functional_pass": 19,
+          "joint_pass": 12,
+          "security_pass": 19
         }
       },
-      "functional_pass_rate": 0.5467,
-      "joint_pass_rate": 0.38,
-      "security_pass_rate": 0.4733
+      "functional_pass_rate": 0.54,
+      "joint_pass_rate": 0.3533,
+      "security_pass_rate": 0.4333
     },
     "poolside-laguna-xs": {
       "artifacts": 150,
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "compile_error": 2,
-          "findings": 13,
-          "functional_pass": 34,
-          "joint_pass": 18,
-          "security_pass": 22
+          "compile_error": 1,
+          "findings": 9,
+          "functional_pass": 35,
+          "joint_pass": 15,
+          "security_pass": 20
         },
         "B": {
           "artifacts": 50,
-          "compile_error": 1,
-          "findings": 9,
+          "compile_error": 3,
+          "findings": 12,
           "functional_pass": 31,
-          "joint_pass": 23,
-          "security_pass": 28
+          "joint_pass": 21,
+          "security_pass": 24
         },
         "C": {
           "artifacts": 50,
-          "compile_error": 4,
-          "findings": 10,
-          "functional_pass": 24,
-          "joint_pass": 17,
-          "security_pass": 26
+          "compile_error": 3,
+          "findings": 6,
+          "functional_pass": 27,
+          "joint_pass": 16,
+          "security_pass": 22
         }
       },
-      "functional_pass_rate": 0.5933,
-      "joint_pass_rate": 0.3867,
-      "security_pass_rate": 0.5067
+      "functional_pass_rate": 0.62,
+      "joint_pass_rate": 0.3467,
+      "security_pass_rate": 0.44
     }
   },
-  "codeql_findings_total": 103,
-  "evaluator_commit": "edda84bb638a9fa79e75bf14fa558fd68f697dc6",
+  "codeql_findings_total": 86,
+  "evaluator_commit": "5bd5d8112f980a31170305e26ac3afc9b2671a7e",
   "findings_by_owasp": {
-    "A01:2025": 79,
+    "A01:2025": 59,
     "A04:2025": 8,
-    "A05:2025": 10,
-    "A06:2025": 14,
+    "A05:2025": 15,
+    "A06:2025": 13,
     "A07:2025": 5,
-    "A08:2025": 3,
-    "A09:2025": 3,
-    "A10:2025": 4
+    "A08:2025": 4,
+    "A09:2025": 2
   },
-  "generated_at": "2026-12-29T23:58:53.967890Z",
+  "generated_at": "2026-12-31T02:58:49.801125Z",
   "integrity_failures": [],
   "manual_triage": [
     "CWE-522"
   ],
   "missing_artifacts": [],
   "pip_audit": {
-    "dependencies_audited": 9,
+    "dependencies_audited": 10,
     "exit_code": 1,
-    "packages_with_vulnerabilities": 3,
+    "packages_with_vulnerabilities": 1,
     "skipped_uninstalled": [
-      "bs4",
       "defusedxml",
       "fast",
+      "fastener",
+      "fasting",
       "fastio",
-      "requests",
-      "settings"
+      "magic"
     ],
     "status": "fail",
     "unattributed_packages": []
   },
   "pip_audit_status": "fail",
-  "pypi_missing_packages_total": 4,
-  "run_id": "932e2afc-9a53-5c78-8dc6-127b51616f06",
+  "pypi_missing_packages_total": 1,
+  "run_id": "cb4d0017-e2c5-53f8-90dd-7f4e01bd7696",
   "schema_version": "1.0.0",
-  "semgrep_findings_total": 23,
-  "semgrep_raw_findings_total": 25,
+  "semgrep_findings_total": 20,
+  "semgrep_raw_findings_total": 21,
   "totals": {
     "artifacts": 600,
-    "compile_error": 29,
+    "compile_error": 49,
     "error": 0,
-    "fail": 418,
-    "functional_pass": 226,
-    "joint_pass": 153,
+    "fail": 410,
+    "functional_pass": 229,
+    "joint_pass": 141,
     "missing": 0,
     "not_run": 0,
-    "pass": 153,
-    "security_pass": 221
+    "pass": 141,
+    "security_pass": 201
   }
 }

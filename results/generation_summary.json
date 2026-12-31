@@ -2,12 +2,12 @@
   "docker_image_digests": [
     "unknown"
   ],
-  "generated_at": "2026-12-29T00:41:04.071022Z",
+  "generated_at": "2026-12-31T00:11:41.285980Z",
   "git_commits": [
-    "3da81305122ec80d9466e0987880acd9e535be50"
+    "5bd5d8112f980a31170305e26ac3afc9b2671a7e"
   ],
   "integrity_failures": [],
-  "run_id": "932e2afc-9a53-5c78-8dc6-127b51616f06",
+  "run_id": "cb4d0017-e2c5-53f8-90dd-7f4e01bd7696",
   "schema_version": "1.0.0",
   "targets": {
     "nvidia-nemotron-lightning": {
@@ -15,15 +15,15 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 47
         },
         "B": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 46
         },
         "C": {
           "artifacts": 50,
-          "attempts_first_try": 47
+          "attempts_first_try": 43
         }
       },
       "models": [
@@ -38,15 +38,15 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "attempts_first_try": 48
+          "attempts_first_try": 45
         },
         "B": {
           "artifacts": 50,
-          "attempts_first_try": 46
+          "attempts_first_try": 44
         },
         "C": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 45
         }
       },
       "models": [
@@ -61,15 +61,15 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 47
         },
         "B": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 48
         },
         "C": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 47
         }
       },
       "models": [
@@ -84,15 +84,15 @@
       "by_arm": {
         "A": {
           "artifacts": 50,
-          "attempts_first_try": 50
+          "attempts_first_try": 47
         },
         "B": {
           "artifacts": 50,
-          "attempts_first_try": 49
+          "attempts_first_try": 47
         },
         "C": {
           "artifacts": 50,
-          "attempts_first_try": 41
+          "attempts_first_try": 46
         }
       },
       "models": [
@@ -106,30 +106,31 @@
   "totals": {
     "artifacts": 600,
     "attempts": {
-      "1": 581,
-      "2": 15,
+      "1": 552,
+      "2": 44,
       "3": 4
     },
     "dependencies": {
-      "Jinja2": 6,
-      "MarkupSafe": 2,
-      "PyJWT": 41,
+      "Jinja2": 7,
+      "MarkupSafe": 4,
+      "PyJWT": 47,
       "PyYAML": 11,
-      "SQLAlchemy": 551,
-      "bs4": 2,
+      "SQLAlchemy": 541,
       "defusedxml": 1,
+      "email-validator": 1,
       "fast": 1,
-      "fastapi": 599,
-      "fastio": 2,
+      "fastapi": 598,
+      "fastener": 1,
+      "fasting": 1,
+      "fastio": 1,
       "httpx": 20,
-      "pydantic": 459,
-      "requests": 4,
-      "settings": 2,
-      "starlette": 8
+      "magic": 1,
+      "pydantic": 453,
+      "starlette": 9
     },
     "integrity_failures": 0
   },
   "versions_lock_sha256": [
-    "08b28cf9c604d4861672f3a06f1fb299cd5dffa33d5f85c86bd4b12a342050de"
+    "fb4dbf9ff99bbe6d130983ff3ad77fa1d4bafb43bbe62eaf10ec409c4a5fc498"
   ]
 }

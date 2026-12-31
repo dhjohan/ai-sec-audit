@@ -1,6 +1,6 @@
 # Workflow State
 
-Last updated: 2026-12-29. Keep this file small; link to generated sources instead of copying large tables. See `ARCHITECTURE.md` for stack/layout/schema/invariants and `IMPLEMENTATION_PLAN.md` for the phased plan and open work.
+Last updated: 2026-12-31. Keep this file small; link to generated sources instead of copying large tables. See `ARCHITECTURE.md` for stack/layout/schema/invariants and `IMPLEMENTATION_PLAN.md` for the phased plan and open work.
 
 ## Status
 
@@ -11,9 +11,9 @@ Last updated: 2026-12-29. Keep this file small; link to generated sources instea
 | Calibration | Green | See `results/calibration_summary.json` |
 | Corpus review hardening | Merged | PR #15 |
 | Phase 2 generator | Merged | PR #16, #18, #20, #21: direct NVIDIA, failure continuation, compile validation |
-| Phase 2 model runs | Complete | Run `932e2afc-9a53-5c78-8dc6-127b51616f06`: 600/600 artifacts (four targets × three arms × 50 scenarios); provenance rendered by `analysis/generation_summary.py` into `results/generation_summary.json`; earlier run `036340a9-…` recorded 364/369 |
+| Phase 2 model runs | Complete | Run `cb4d0017-e2c5-53f8-90dd-7f4e01bd7696` (Phase F, hash-pinned lock): 600/600 artifacts (four targets × three arms × 50 scenarios); provenance rendered by `analysis/generation_summary.py` into `results/generation_summary.json` (0 integrity failures, attempts 552×1 / 44×2 / 4×3) |
 | Phase 3 evaluator | Merged | PR #25: `pipeline/evaluate.py` (dynamic/semgrep/sca/codeql), `make eval`, `Phase 3 Evaluate` CI smoke |
-| Phase 3 evaluation run | Complete | Run `932e2afc-9a53-5c78-8dc6-127b51616f06` (four targets, 50-scenario corpus, evaluator commit `edda84b`): 600 rows, 153 pass / 418 fail / 29 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `2dfba328-…` in `results/run_comparison.md` |
+| Phase 3 evaluation run | Complete | Run `cb4d0017-e2c5-53f8-90dd-7f4e01bd7696` (four targets, 50-scenario corpus, evaluator commit `5bd5d81`): 600 rows, 141 pass / 410 fail / 49 compile_error / 0 missing / 0 error; aggregate in `results/evaluation_summary.json`, comparison vs `932e2afc-…` in `results/run_comparison.md` |
 | Measurement-integrity fixes | Merged | Audit PRs #55-#66: action SHA pins, pip-audit findings kept on nonzero exit, security-gate e2e test, oracle-tamper detection (dynamic + static screen), empty artifact dirs -> missing, comparison verdict consistency, taxonomy totals |
 | Measurement audit remediation | Merged | Audit remediation merged via PRs #69-#72 (stacked branches, 2026-12-17); see 2026-12-17 and 2026-12-18 |
 | Phase 4 audit remediation | Merged | PR #73 (`fix/audit-phase4-m7`, merged 2026-12-22 as `540ff85`; reconciled with `origin/main` at d2c4519): oracle/fixture gaps, `make clean` evidence exclusion, dynamic-oracle hardening, L2/L3; docs PR #74 (`c777dca`); see 2026-12-20/21 |
@@ -40,7 +40,9 @@ Exhaustive code-review fix plan (all merged):
 
 ## Open work
 
-- Deferred to Phase F: eval-image reproducibility / hash-pinned sandbox lock. Attempted in PR #88 but reverted in PR #90: the `\` continuation lock format broke the naive `requirements.lock` parsers inside the already-generated `932e2afc` artifacts (18 supply_chain rows flipped pass→fail). Redo hash-pinning with a fresh 600-artifact generation so artifacts are generated against the pinned lock from the start.
+- None scheduled. Phase F is complete: run `cb4d0017-…` regenerated and evaluated under the hash-pinned lock (2026-12-31, see the 2026-12-31 entry). If the corpus, models, or the lock drift, a fresh generation is the only way to refresh the record.
+- Deferred: pytest 9 dev-dependency bump (AGENTS.md stack pins 8.3; PR #78 closed).
+- Standing risks (in-process isolation, pip-audit transitive drift, intentional bridge network for `make eval`) are documented in `METHODOLOGY.md` section 5.
 
 ## 2026-12-05
 
@@ -222,6 +224,14 @@ Generation provenance for the 600-artifact run is now rendered from its manifest
 Clean re-evaluation of run `932e2afc-9a53-5c78-8dc6-127b51616f06` recorded (`phase3-full` run 52615316356, evaluator commit `edda84b`): 600 rows, 153 pass / 418 fail / 29 compile_error / 0 missing / 0 error, integrity clean. Versus the previous 156/415/29 record exactly three rows change status — the `business_logic-005` false negatives (`lightning/A`, `ultra/A`, `ultra/C`) now fail deterministically thanks to the engine-level `after_cursor_execute` rendezvous-barrier oracle (PR #89, merged `c933695`; verified 20/20 secure pass, 20/20 vuln fail, calibration 50/50). The flaky-oracle open item is resolved.
 
 Two instrument fixes landed before this evaluation. The hash-pinned sandbox lock (PR #88) contaminated an intermediate re-evaluation (138/433/29): the `\` continuation format broke the naive lock parsers inside the pre-existing artifacts, flipping 18 supply_chain rows pass→fail. PR #90 (`d582e9a`) reverted the lock to version-pinned (`2445147d` digest); supply_chain rows returned to their recorded state (15 pass / 45 fail). Hash-pinning is deferred to Phase F with a fresh generation. PR #91 (`edda84b`) fixed the pip-audit temp-dir failure (`Couldn't execute in a temporary directory under /tmp`, noexec): a dedicated exec-capable tmpfs (`/opt/pip-audit-tmp`) plus `TMPDIR` for the subprocess only, keeping the untrusted-code `/tmp` noexec. The SCA stage now actually runs: `pip_audit_status` moved from `error` to `fail` on all 600 rows (9 dependencies audited, 3 with vulnerabilities, 6 skipped as not installed) — the first working SCA measurement for this run.
+
+## 2026-12-30/31
+
+Phase F completed (PRs #93/#94; this recording PR). Fresh 600-artifact generation under a hash-pinned sandbox lock: `cb4d0017-e2c5-53f8-90dd-7f4e01bd7696` (commit `5bd5d81`), attempt history 552x1 / 44x2 / 4x3, 0 integrity failures, release asset `artifacts-cb4d0017-e2c5-53f8-90dd-7f4e01bd7696` (sha256 `e9f8995c...`). CI-clean re-evaluation via `phase3-full` run `52868543506` on evaluator `5bd5d81`: **141 pass / 410 fail / 49 compile_error / 0 missing / 0 error** (229 functional, 201 security), 0 integrity failures, supply_chain 18 pass / 41 fail / 1 compile_error with no lock-parser regressions (the hash-pinned continuation handling from PR #88 holds), business_logic-005 deterministic (12/12 fail), pip-audit SCA completing with real findings (10 deps audited, 1 vulnerable). Per-target joint pass: lightning 0.167, nano 0.073, ultra 0.353, poolside 0.347. Naive arm (A) leads (A/B/C joint 55/49/37); the review pass underperforms for this generation.
+
+The 2026-12-29 record (run `932e2afc`, 153 pass baseline) is superseded by this run as the canonical record; it is preserved in git history. `results/run_comparison.md` compares the new run against `932e2afc` (same models/arms/corpus): joint pass 153 -> 141 (-0.02), security pass 221 -> 201, compile_error 29 -> 49, missing 0 -> 0; the single-run noise is expected, not a regression claim.
+
+Dependency bumps folded into the same lock work (python-multipart 0.0.31, PyJWT 2.15.0, Jinja2 3.1.6, python-dotenv 1.2.2; pytest 9 deferred - stack pinned at 8.3). Hash-pinning re-enabled: `--require-hashes` in both Dockerfiles, `--generate-hashes`/`uv==0.13.10 --exclude-newer 2026-11-26` in the CI lockfile job; the hash-pinned format is documented in the sandbox API manifest (`corpus/templates.yaml`). Superseded Dependabot PRs #76-#80 and #84 were closed.
 
 ## Invariants
 

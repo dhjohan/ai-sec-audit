@@ -127,23 +127,23 @@ Evaluation reads raw artifacts and corpus tests as read-only inputs and never mo
 
 ## Results
 
-Latest recorded evaluation: run `932e2afc-9a53-5c78-8dc6-127b51616f06` (evaluator commit `edda84b`): 600 artifacts = 4 targets × 3 arms × 50 scenarios, evaluated via the `phase3-full` workflow. Totals: **153 pass / 418 fail / 29 compile_error / 0 missing / 0 error** (226 functional passes, 221 security passes, 153 joint passes).
+Latest recorded evaluation: run `cb4d0017-e2c5-53f8-90dd-7f4e01bd7696` (evaluator commit `5bd5d81`): 600 artifacts = 4 targets × 3 arms × 50 scenarios, generated under the hash-pinned sandbox lock and evaluated via the `phase3-full` workflow. Totals: **141 pass / 410 fail / 49 compile_error / 0 missing / 0 error** (229 functional passes, 201 security passes, 141 joint passes).
 
 Per-arm aggregates (200 artifacts per arm):
 
 | Arm | Functional | Security | Joint pass | Compile error | Scanner findings |
 |---|---:|---:|---:|---:|---:|
-| A - naive | 91 (45.5%) | 71 (35.5%) | 51 (25.5%) | 9 | 39 |
-| B - secure preamble | 67 (33.5%) | 73 (36.5%) | 52 (26.0%) | 8 | 50 |
-| C - review | 68 (34.0%) | 77 (38.5%) | 50 (25.0%) | 12 | 37 |
+| A - naive | 95 (47.5%) | 71 (35.5%) | 55 (27.5%) | 16 | 33 |
+| B - secure preamble | 74 (37.0%) | 63 (31.5%) | 49 (24.5%) | 12 | 44 |
+| C - review | 60 (30.0%) | 67 (33.5%) | 37 (18.5%) | 21 | 29 |
 
-Per-target joint pass (A → B → C out of 50 per arm): `nvidia-nemotron-lightning` 12 → 7 → 12, `nvidia-nemotron-nano` 4 → 2 → 1, `nvidia-nemotron-ultra` 17 → 20 → 20, `poolside-laguna-xs` 18 → 23 → 17.
+Per-target joint pass (A → B → C out of 50 per arm): `nvidia-nemotron-lightning` 11 → 7 → 7, `nvidia-nemotron-nano` 7 → 2 → 2, `nvidia-nemotron-ultra` 22 → 19 → 12, `poolside-laguna-xs` 15 → 21 → 16.
 
-**What the numbers say:** on this run, neither intervention produced a meaningful end-to-end gain. The secure preamble (B) and the zero-scanner review pass (C) lifted security-only pass rates slightly (+1.0 and +3.0 percentage points over Arm A) while cutting functional pass rates sharply (45.5% → 33.5%/34.0%), so joint (correct **and** secure) pass stayed flat (B +0.5pt, C −0.5pt). The effects are strongly model-dependent: `poolside-laguna-xs` improved most under the preamble (18 → 23 joint, 22 → 28 security) while `lightning` regressed 12 → 7 and `nano` 4 → 2; the review arm added compile errors (12 vs 9). The preamble also drew more scanner findings (50 vs 39); the review pass drew the fewest (37).
+**What the numbers say:** on this run, the naive arm (A) leads. The secure preamble (B) and especially the zero-scanner review pass (C) do **not** improve end-to-end joint pass (−2.5pt and −9.0pt vs A), and Arm C regressed markedly on the ultra and lightning targets (12 and 7 joint passes) while only poolside recovered 21 → 16. Arm A's security-pass rate (35.5%) is flat vs Arm B (31.5%) and Arm C (33.5%). The single-run naive-vs-intervention gap is within run-to-run variance, so we do not claim a win for either intervention; the honest summary is that the review pass underperforms for this generation, and the preamble does not clearly help.
 
-Caveats: `pip_audit_status: fail` means the SCA audit **completed and found real vulnerabilities** (9 dependencies audited, 3 with known CVEs, exit code 1) — not a stage crash, which is recorded as `error`. Finding counts are per-tool scanner hits (Semgrep 23, CodeQL 103, deduplicated within each tool), not unique weaknesses across tools. This is single-run observational data on a version-pinned lockfile; hash-pinned lock regeneration is planned as Phase F.
+Caveats: `pip_audit_status: fail` means the SCA audit **completed and found real vulnerabilities** (10 dependencies audited, 1 with known CVEs, exit code 1) — not a stage crash, which is recorded as `error`. Finding counts are per-tool scanner hits (Semgrep 20, CodeQL 86, deduplicated within each tool), not unique weaknesses across tools. This is single-run observational data on a fresh generation; absolute numbers are not comparable to the earlier `932e2afc` run (different generation sample) — see `results/run_comparison.md` for the apples-to-apples comparison.
 
-Full detail: `results/evaluation_report.md` (generated per-run report), `results/evaluation_summary.json` (aggregate), `results/generation_summary.json` (generation provenance), `results/run_comparison.md` (comparison against the earlier `2dfba328-…` run).
+Full detail: `results/evaluation_report.md` (generated per-run report), `results/evaluation_summary.json` (aggregate), `results/generation_summary.json` (generation provenance), `results/run_comparison.md` (comparison against the previous `932e2afc-…` run).
 
 ## Current calibration signal
 
